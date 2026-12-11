@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiClientModule from '@/lib/api/client';
+import { ApiClientError } from '@/lib/api/client';
 import type { ApplicantStaffView } from '@/domains/applicant';
 import {
   IdentityCheckDialog,
@@ -150,6 +151,31 @@ describe('IdentityCheckDialog', () => {
     expect(
       screen.queryByText(/Upload both CNIC images in the Documents card first/),
     ).not.toBeInTheDocument();
+  });
+
+  it('shows server field errors under Result and How did you check?', async () => {
+    const user = userEvent.setup();
+    apiFetchMock.mockRejectedValueOnce(
+      new ApiClientError(422, {
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: 'Some fields are invalid',
+          issues: [
+            { path: 'outcome', message: 'Outcome is required.' },
+            { path: 'method', message: 'Method is required.' },
+          ],
+          correlation_id: 'test',
+        },
+      }),
+    );
+    render(<IdentityCheckDialog applicant={applicant} />);
+
+    await user.click(screen.getByRole('button', { name: 'Check identity' }));
+    await user.click(screen.getByRole('button', { name: 'Save result' }));
+
+    await waitFor(() => expect(screen.getByText('Outcome is required.')).toBeInTheDocument());
+    expect(screen.getByText('Method is required.')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
   });
 });
 

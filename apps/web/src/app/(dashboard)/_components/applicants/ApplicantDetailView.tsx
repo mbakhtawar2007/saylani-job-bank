@@ -158,7 +158,7 @@ export function IdentityCheckDialog({ applicant }: { applicant: ApplicantStaffVi
       }
     >
       <form className="grid gap-4" onSubmit={submit} noValidate>
-        <FormField label="Result" required>
+        <FormField label="Result" required error={errors.outcome}>
           <RadioGroup
             aria-label="Result"
             orientation="horizontal"
@@ -175,7 +175,7 @@ export function IdentityCheckDialog({ applicant }: { applicant: ApplicantStaffVi
             ]}
           />
         </FormField>
-        <FormField label="How did you check?" required>
+        <FormField label="How did you check?" required error={errors.method}>
           <RadioGroup
             aria-label="How did you check?"
             value={method}

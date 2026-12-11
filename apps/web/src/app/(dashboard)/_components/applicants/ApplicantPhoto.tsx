@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/atoms';
 import { toast } from '@/components/molecules';
 import type { ApplicantDocumentView, DocumentLink, PresignedDocument } from '@/domains/applicant';
-import { apiFetch } from '@/lib/api/client';
+import { ApiClientError, apiFetch } from '@/lib/api/client';
 import { putWithProgress } from '@/lib/upload/put-with-progress';
 import { errorMessage } from './form';
 import { openDocument } from './open-document';
@@ -40,7 +40,15 @@ export function ApplicantPhoto({
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // A 0-byte file passes the client type/size checks below but the server
+  // 422s it on sizeBytes — show that (or a file issue) under the button.
+  const uploadError =
+    error instanceof ApiClientError
+      ? (error.issueFor('file') ?? error.issueFor('sizeBytes'))
+      : undefined;
 
   useEffect(() => {
     if (!photo) {
@@ -80,6 +88,7 @@ export function ApplicantPhoto({
       toast.error('The photo must be 2 MB or smaller.');
       return;
     }
+    setError(null);
     setUploading(true);
     try {
       const contentType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
@@ -107,7 +116,17 @@ export function ApplicantPhoto({
       toast.success(photo ? 'Photo replaced' : 'Photo saved');
       router.refresh();
     } catch (err) {
-      toast.error(errorMessage(err));
+      if (err instanceof ApiClientError && err.issues.length) {
+        setError(err);
+        // Only file/sizeBytes issues render under the button. Any other
+        // issue (e.g. typeCode when PHOTO is inactive in master data)
+        // would otherwise fail silently — keep the toast for those.
+        if (!err.issueFor('file') && !err.issueFor('sizeBytes')) {
+          toast.error(errorMessage(err));
+        }
+      } else {
+        toast.error(errorMessage(err));
+      }
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = '';
@@ -168,6 +187,11 @@ export function ApplicantPhoto({
           >
             {photo ? 'Replace photo' : 'Upload photo'}
           </Button>
+          {uploadError && (
+            <p role="alert" className="text-danger text-sm">
+              {uploadError}
+            </p>
+          )}
         </>
       )}
     </div>

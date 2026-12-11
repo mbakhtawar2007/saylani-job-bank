@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Select, Textarea } from '@/components/atoms';
 import { FormField, Modal, toast } from '@/components/molecules';
-import { apiFetch, friendlyApiError } from '@/lib/api/client';
+import { ApiClientError, apiFetch, friendlyApiError } from '@/lib/api/client';
 
 interface Props {
   applicationId: string;
@@ -26,6 +26,10 @@ export function RefuseOfferButton({ applicationId }: Props) {
   const [reasons, setReasons] = useState<MasterDataItem[]>([]);
   const [reasonsLoading, setReasonsLoading] = useState(false);
   const [reasonsError, setReasonsError] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const issueFor = (path: string): string | undefined =>
+    error instanceof ApiClientError ? error.issueFor(path) : undefined;
 
   async function loadReasons() {
     setReasonsLoading(true);
@@ -54,6 +58,7 @@ export function RefuseOfferButton({ applicationId }: Props) {
   async function handleRefuse(e: FormEvent) {
     e.preventDefault();
     if (!reasonCode || !noteValid) return;
+    setError(null);
     setLoading(true);
     try {
       await apiFetch(`/api/v1/applications/${applicationId}/refuse`, {
@@ -66,7 +71,8 @@ export function RefuseOfferButton({ applicationId }: Props) {
       setNote('');
       router.refresh();
     } catch (err) {
-      toast.error(friendlyApiError(err));
+      if (err instanceof ApiClientError && err.issues.length) setError(err);
+      else toast.error(friendlyApiError(err));
     } finally {
       setLoading(false);
     }
@@ -74,7 +80,14 @@ export function RefuseOfferButton({ applicationId }: Props) {
 
   return (
     <>
-      <Button variant="danger" size="sm" onClick={() => setOpen(true)}>
+      <Button
+        variant="danger"
+        size="sm"
+        onClick={() => {
+          setError(null);
+          setOpen(true);
+        }}
+      >
         Refuse this offer
       </Button>
 
@@ -96,7 +109,7 @@ export function RefuseOfferButton({ applicationId }: Props) {
               </div>
             </div>
           ) : (
-            <FormField label="Reason" required>
+            <FormField label="Reason" required error={issueFor('reasonCode')}>
               <Select
                 value={reasonCode}
                 onChange={(e) => setReasonCode(e.target.value)}
@@ -110,6 +123,7 @@ export function RefuseOfferButton({ applicationId }: Props) {
           <FormField
             label={noteRequired ? 'Note (required for this reason)' : 'Additional note (optional)'}
             required={noteRequired}
+            error={issueFor('note')}
           >
             <Textarea
               placeholder={

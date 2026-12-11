@@ -328,3 +328,95 @@ describe('MatchesShortlist', () => {
     expect(screen.getByText('Recalculation queued…')).toBeVisible();
   }, 25_000);
 });
+
+describe('MatchesShortlist reject dialog (F16)', () => {
+  const rejectProps = {
+    ...baseProps,
+    reasons: [{ code: 'NOT_FIT', label: 'Not a fit', requiresNote: false }],
+    matches: {
+      ...baseProps.matches,
+      run: {
+        id: 'run-1',
+        status: 'COMPLETED',
+        triggerType: 'MANUAL',
+        criteriaVersion: 1,
+        scoringVersion: 'v1',
+        candidateCount: 1,
+        eligibleCount: 1,
+        error: null,
+        createdAt: new Date(),
+        startedAt: new Date(),
+        completedAt: new Date(),
+      },
+      total: 1,
+      matches: [
+        {
+          applicantId: 'applicant-1',
+          fullName: 'Test Applicant',
+          score: 84,
+          reviewStatus: 'NEW',
+          reviewReasonCode: null,
+          reviewNote: null,
+          applicantResponse: null,
+          refusalReasonCode: null,
+          summary: 'Exact skill match',
+          factors: [],
+          completeness: null,
+          thinProfile: false,
+        },
+      ],
+    },
+  };
+
+  function openRejectModal() {
+    render(<MatchesShortlist {...rejectProps} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Reason' }), {
+      target: { value: 'NOT_FIT' },
+    });
+  }
+
+  it('requires a note for every rejection, even when the reason does not flag requiresNote', () => {
+    openRejectModal();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject & notify' }));
+
+    expect(
+      screen.getByText('Add a short note (at least 5 characters) — every rejection needs one.'),
+    ).toBeVisible();
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('renders a reject 422 under the reason and note fields instead of the banner', async () => {
+    openRejectModal();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note (required)' }), {
+      target: { value: 'not a fit at all' },
+    });
+    apiFetchMock.mockRejectedValueOnce(
+      new ApiClientError(422, {
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: 'Invalid request body',
+          issues: [
+            { path: 'reasonCode', message: 'Choose a valid reason' },
+            { path: 'note', message: 'Note must be at least 5 characters' },
+          ],
+          correlation_id: 'test-ref',
+        },
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject & notify' }));
+
+    expect(await screen.findByText('Choose a valid reason')).toBeVisible();
+    expect(screen.getByText('Note must be at least 5 characters')).toBeVisible();
+    expect(document.getElementById('reject-reason-error')).toHaveTextContent(
+      'Choose a valid reason',
+    );
+    expect(document.getElementById('reject-note-error')).toHaveTextContent(
+      'Note must be at least 5 characters',
+    );
+    // No banner + toast duplication: only the two inline field errors exist.
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+  });
+});

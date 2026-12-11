@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as apiClientModule from '@/lib/api/client';
@@ -15,18 +15,9 @@ vi.mock('@/lib/api/client', async (importOriginal) => {
   return { ...actual, apiFetch: apiFetchMock };
 });
 
-const { putWithProgressMock } = vi.hoisted(() => ({
-  putWithProgressMock: vi.fn(async () => {}),
-}));
-vi.mock('@/lib/upload/put-with-progress', () => ({
-  putWithProgress: putWithProgressMock,
-}));
-
 describe('CompanyWizard', () => {
   beforeEach(() => {
     apiFetchMock.mockReset();
-    putWithProgressMock.mockReset();
-    putWithProgressMock.mockImplementation(async () => {});
     apiFetchMock.mockImplementation(async (path: string) => {
       if (path === '/api/v1/master-data?type=INDUSTRY') {
         return { data: [{ code: 'IT', label: 'Information technology' }] };
@@ -76,8 +67,6 @@ describe('CompanyWizard', () => {
               location: { lat: 24.8615, lng: 67.0099 },
             },
             sites: [],
-            documents: [],
-            requiredDocuments: [],
             missing: [],
             verification: null,
             editable: {
@@ -115,8 +104,6 @@ describe('CompanyWizard', () => {
             contacts: [],
             headOffice: null,
             sites: [],
-            documents: [],
-            requiredDocuments: [],
             missing: [],
             verification: null,
             editable: true,
@@ -145,8 +132,6 @@ describe('CompanyWizard', () => {
             contacts: [],
             headOffice: null,
             sites: [],
-            documents: [],
-            requiredDocuments: [],
             missing: [],
             verification: null,
             editable: true,
@@ -168,7 +153,6 @@ describe('CompanyWizard', () => {
           },
           contacts: [],
           sites: [],
-          documents: [],
           verification: null,
         },
       };
@@ -222,9 +206,6 @@ describe('CompanyWizard', () => {
           contacts: [],
           headOffice: null,
           sites: [],
-          documents: [],
-          requiredDocuments: [],
-          optionalDocuments: [],
           missing: [],
           verification: null,
           editable: {
@@ -254,8 +235,8 @@ describe('CompanyWizard', () => {
   });
 
   // M18: the resubmit button stays disabled until the employer says what
-  // changed (10+ characters) or uploaded a document after the request.
-  const infoRequestedCompany = (documents: unknown[]) => ({
+  // changed (10+ characters).
+  const infoRequestedCompany = () => ({
     id: 'company-1',
     status: 'INFO_REQUESTED',
     branch: null,
@@ -273,8 +254,6 @@ describe('CompanyWizard', () => {
     contacts: [],
     headOffice: null,
     sites: [],
-    documents,
-    requiredDocuments: [],
     missing: [],
     verification: {
       id: 'verification-1',
@@ -284,7 +263,7 @@ describe('CompanyWizard', () => {
       clockStartedAt: '2026-11-06T10:00:00.000Z',
       slaDueOn: '2026-11-10',
       sla: 'PAUSED',
-      infoRequest: 'Please upload the renewed NTN certificate.',
+      infoRequest: 'Please correct the company details.',
       infoRequestedAt: '2026-11-07T10:00:00.000Z',
       employerNote: null,
       decidedAt: null,
@@ -307,9 +286,7 @@ describe('CompanyWizard', () => {
 
   it('keeps resubmit disabled until a 10+ character note is written, then sends it', async () => {
     const user = userEvent.setup();
-    render(
-      <CompanyWizard initialStep="submit" initialCompany={infoRequestedCompany([]) as never} />,
-    );
+    render(<CompanyWizard initialStep="submit" initialCompany={infoRequestedCompany() as never} />);
 
     const sendBack = screen.getByRole('button', { name: 'Send back to verifier' });
     expect(sendBack).toBeDisabled();
@@ -328,40 +305,6 @@ describe('CompanyWizard', () => {
     );
   });
 
-  it('enables resubmit without a note when a document was uploaded after the request', async () => {
-    const user = userEvent.setup();
-    render(
-      <CompanyWizard
-        initialStep="submit"
-        initialCompany={
-          infoRequestedCompany([
-            {
-              id: 'doc-1',
-              typeCode: 'NTN_CERTIFICATE',
-              fileName: 'ntn.pdf',
-              contentType: 'application/pdf',
-              sizeBytes: 1234,
-              reviewStatus: 'PENDING',
-              reviewNote: null,
-              uploadedAt: '2026-11-07T12:00:00.000Z',
-            },
-          ]) as never
-        }
-      />,
-    );
-
-    const sendBack = screen.getByRole('button', { name: 'Send back to verifier' });
-    expect(sendBack).toBeEnabled();
-    await user.click(sendBack);
-
-    await waitFor(() =>
-      expect(apiFetchMock).toHaveBeenCalledWith('/api/v1/companies/me/resubmit', {
-        method: 'POST',
-        body: { note: null },
-      }),
-    );
-  });
-
   // Location step: a manually typed address + city must enable Save — the
   // old step required a picked suggestion (coords + branch) first, but
   // search called OpenCage with an empty key so no suggestion ever
@@ -374,7 +317,7 @@ describe('CompanyWizard', () => {
         initialStep="location"
         initialCompany={
           {
-            ...infoRequestedCompany([]),
+            ...infoRequestedCompany(),
             status: 'DRAFT',
             verification: null,
             headOffice: null,
@@ -403,7 +346,7 @@ describe('CompanyWizard', () => {
       }),
     );
     await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith('/employer/company?step=documents', {
+      expect(replace).toHaveBeenCalledWith('/employer/company?step=submit', {
         scroll: false,
       }),
     );
@@ -419,7 +362,7 @@ describe('CompanyWizard', () => {
         initialStep="location"
         initialCompany={
           {
-            ...infoRequestedCompany([]),
+            ...infoRequestedCompany(),
             status: 'DRAFT',
             verification: null,
             headOffice: null,
@@ -458,7 +401,7 @@ describe('CompanyWizard', () => {
         initialStep="location"
         initialCompany={
           {
-            ...infoRequestedCompany([]),
+            ...infoRequestedCompany(),
             status: 'DRAFT',
             verification: null,
             headOffice: null,
@@ -506,7 +449,7 @@ describe('CompanyWizard', () => {
         initialStep="location"
         initialCompany={
           {
-            ...infoRequestedCompany([]),
+            ...infoRequestedCompany(),
             status: 'DRAFT',
             verification: null,
             headOffice: {
@@ -541,7 +484,7 @@ describe('CompanyWizard', () => {
         initialStep="location"
         initialCompany={
           {
-            ...infoRequestedCompany([]),
+            ...infoRequestedCompany(),
             status: 'DRAFT',
             verification: null,
             headOffice: null,
@@ -566,128 +509,6 @@ describe('CompanyWizard', () => {
     );
   });
 
-  // Documents step (migration 0040): the authorised person's CNIC is two
-  // separate uploads — front and back — not one "front or back" slot, and a
-  // phone photo named IMG_1234.jpg must upload: the old filename check
-  // ("cnic|id|nic|identity") rejected it and showed the orange warning.
-  // NTN / SECP / address proof are OPTIONAL (2026-11-13), not required.
-  const documentsCompany = () => ({
-    ...infoRequestedCompany([]),
-    status: 'DRAFT',
-    verification: null,
-    requiredDocuments: ['AUTHORISED_PERSON_CNIC_FRONT', 'AUTHORISED_PERSON_CNIC_BACK'],
-    optionalDocuments: ['NTN_CERTIFICATE', 'SECP_REGISTRATION', 'ADDRESS_PROOF'],
-  });
-
-  it('shows NTN, SECP and address proof as optional, CNIC as required', () => {
-    render(<CompanyWizard initialStep="documents" initialCompany={documentsCompany() as never} />);
-
-    expect(screen.getByText('NTN CERTIFICATE')).toBeInTheDocument();
-    expect(screen.getByText('SECP REGISTRATION')).toBeInTheDocument();
-    expect(screen.getByText('ADDRESS PROOF')).toBeInTheDocument();
-    expect(screen.getAllByText('Optional')).toHaveLength(3);
-    expect(screen.getAllByText('Required')).toHaveLength(2);
-  });
-
-  it('shows separate CNIC front and back uploads with their own hints', () => {
-    render(<CompanyWizard initialStep="documents" initialCompany={documentsCompany() as never} />);
-
-    expect(screen.getByText('AUTHORISED PERSON CNIC FRONT')).toBeInTheDocument();
-    expect(screen.getByText('AUTHORISED PERSON CNIC BACK')).toBeInTheDocument();
-    expect(screen.getByText('Upload a clear photo of the front of the CNIC.')).toBeInTheDocument();
-    expect(screen.getByText('Upload a clear photo of the back of the CNIC.')).toBeInTheDocument();
-    expect(screen.queryByText('AUTHORISED PERSON CNIC')).not.toBeInTheDocument();
-    expect(screen.queryByText(/clear image of your CNIC/)).not.toBeInTheDocument();
-  });
-
-  it('uploads a CNIC front photo named IMG_1234.jpg', async () => {
-    const company = documentsCompany();
-    apiFetchMock.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/companies/me/documents') {
-        return {
-          data: {
-            documentId: 'doc-1',
-            upload: {
-              url: 'https://storage.example/upload',
-              headers: { 'Content-Type': 'image/jpeg' },
-            },
-          },
-        };
-      }
-      if (path === '/api/v1/companies/me/documents/doc-1/confirm') {
-        return {
-          data: {
-            ...company,
-            documents: [
-              {
-                id: 'doc-1',
-                typeCode: 'AUTHORISED_PERSON_CNIC_FRONT',
-                fileName: 'IMG_1234.jpg',
-                contentType: 'image/jpeg',
-                sizeBytes: 5,
-                reviewStatus: 'PENDING',
-                reviewNote: null,
-                uploadedAt: '2026-11-10T14:00:00.000Z',
-              },
-            ],
-          },
-        };
-      }
-      return { data: company };
-    });
-    try {
-      const user = userEvent.setup();
-      render(<CompanyWizard initialStep="documents" initialCompany={company as never} />);
-
-      const inputs = screen.getAllByLabelText('Upload');
-      await user.upload(inputs[0]!, new File(['front'], 'IMG_1234.jpg', { type: 'image/jpeg' }));
-
-      await waitFor(() =>
-        expect(apiFetchMock).toHaveBeenCalledWith('/api/v1/companies/me/documents', {
-          method: 'POST',
-          body: {
-            typeCode: 'AUTHORISED_PERSON_CNIC_FRONT',
-            fileName: 'IMG_1234.jpg',
-            contentType: 'image/jpeg',
-            sizeBytes: 5,
-          },
-        }),
-      );
-      // The storage PUT goes through the shared helper with the signed
-      // headers (2026-11-13 "Failed to fetch" fix), not a bare fetch.
-      await waitFor(() =>
-        expect(putWithProgressMock).toHaveBeenCalledWith({
-          url: 'https://storage.example/upload',
-          file: expect.any(File),
-          headers: { 'Content-Type': 'image/jpeg' },
-        }),
-      );
-      await waitFor(() => expect(screen.getByText('Uploaded')).toBeInTheDocument());
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it('rejects a PDF for the CNIC front instead of uploading it', async () => {
-    // fireEvent, not userEvent.upload: the input's accept=".jpg,.jpeg,.png"
-    // stops a PDF being picked in the file dialog at all, so the check is
-    // exercised by setting the file directly (as a drag/drop would).
-    render(<CompanyWizard initialStep="documents" initialCompany={documentsCompany() as never} />);
-
-    const inputs = screen.getAllByLabelText('Upload');
-    fireEvent.change(inputs[0]!, {
-      target: { files: [new File(['%PDF-'], 'cnic.pdf', { type: 'application/pdf' })] },
-    });
-
-    await waitFor(() =>
-      expect(screen.getByText('Upload a JPG or PNG photo of the CNIC.')).toBeInTheDocument(),
-    );
-    expect(apiFetchMock).not.toHaveBeenCalledWith(
-      '/api/v1/companies/me/documents',
-      expect.anything(),
-    );
-  });
-
   it('uses a distinct idempotency key for company creation and verification submission', async () => {
     const company = {
       id: 'company-1',
@@ -707,8 +528,6 @@ describe('CompanyWizard', () => {
       contacts: [],
       headOffice: null,
       sites: [],
-      documents: [],
-      requiredDocuments: [],
       missing: [],
       verification: null,
       editable: {

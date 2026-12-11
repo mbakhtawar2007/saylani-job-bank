@@ -9,11 +9,9 @@ import { defineMachine } from '@/domains/shared/state-machine';
 export interface CompanyMachineContext {
   /** What still blocks (re)submission, in the employer's words. */
   submissionMissing: readonly string[];
-  /** Required documents not yet accepted by the verifier (labels). */
-  documentsNotAccepted: readonly string[];
 }
 
-export const READY: CompanyMachineContext = { submissionMissing: [], documentsNotAccepted: [] };
+export const READY: CompanyMachineContext = { submissionMissing: [] };
 
 const submissionGuard = ({ submissionMissing }: CompanyMachineContext) =>
   submissionMissing.length === 0 || `Add ${submissionMissing.join(', ')} first`;
@@ -100,12 +98,10 @@ export const companyMachine = defineMachine<
       event: 'VERIFY',
       to: 'VERIFIED',
       actors: ['BRANCH_ADMIN'],
-      guard: ({ documentsNotAccepted, submissionMissing }) =>
-        documentsNotAccepted.length === 0 && submissionMissing.length === 0
+      guard: ({ submissionMissing }) =>
+        submissionMissing.length === 0
           ? true
-          : documentsNotAccepted.length > 0
-            ? `Accept every required document first (${documentsNotAccepted.join(', ')})`
-            : `Complete the submission first (${submissionMissing.join(', ')})`,
+          : `Complete the submission first (${submissionMissing.join(', ')})`,
     },
     {
       // M24: REJECT is not allowed from INFO_REQUESTED — the reviewer is

@@ -1214,49 +1214,67 @@ export function StaffRegisterApplicantForm({
                 {/* Fiverr-style search bar: staff type the skill, the list
                     narrows to matches, and picking one stores its code.
                     Free text is never stored — same as the Area field. */}
-                <SearchableSelect
-                  value={item.skillCode}
-                  options={skills}
-                  placeholder="Search for a skill…"
-                  aria-label="Skill"
-                  startAdornment={<Search aria-hidden="true" />}
-                  onChange={(skillCode) =>
-                    setSkillsList((rows) =>
-                      rows.map((row, i) => (i === index ? { ...row, skillCode } : row)),
-                    )
-                  }
-                />
-                <Select
-                  value={item.level}
-                  aria-label="Skill level"
-                  options={SKILL_LEVELS.map((level) => ({
-                    value: level,
-                    label: SKILL_LEVEL_LABELS[level],
-                  }))}
-                  placeholder="Skill level"
-                  onChange={(event) =>
-                    setSkillsList((rows) =>
-                      rows.map((row, i) =>
-                        i === index ? { ...row, level: event.target.value } : row,
-                      ),
-                    )
-                  }
-                />
-                <Input
-                  type="number"
-                  aria-label="Years of experience for this skill"
-                  min={0}
-                  max={50}
-                  value={item.years}
-                  placeholder="Years of experience"
-                  onChange={(event) =>
-                    setSkillsList((rows) =>
-                      rows.map((row, i) =>
-                        i === index ? { ...row, years: event.target.value } : row,
-                      ),
-                    )
-                  }
-                />
+                <FormField
+                  label="Skill"
+                  id={fieldControlId(`skills.items.${index}.skillCode`)}
+                  error={errors[`skills.items.${index}.skillCode`]}
+                >
+                  <SearchableSelect
+                    value={item.skillCode}
+                    options={skills}
+                    placeholder="Search for a skill…"
+                    aria-label="Skill"
+                    startAdornment={<Search aria-hidden="true" />}
+                    onChange={(skillCode) =>
+                      setSkillsList((rows) =>
+                        rows.map((row, i) => (i === index ? { ...row, skillCode } : row)),
+                      )
+                    }
+                  />
+                </FormField>
+                <FormField
+                  label="Skill level"
+                  id={fieldControlId(`skills.items.${index}.level`)}
+                  error={errors[`skills.items.${index}.level`]}
+                >
+                  <Select
+                    value={item.level}
+                    aria-label="Skill level"
+                    options={SKILL_LEVELS.map((level) => ({
+                      value: level,
+                      label: SKILL_LEVEL_LABELS[level],
+                    }))}
+                    placeholder="Skill level"
+                    onChange={(event) =>
+                      setSkillsList((rows) =>
+                        rows.map((row, i) =>
+                          i === index ? { ...row, level: event.target.value } : row,
+                        ),
+                      )
+                    }
+                  />
+                </FormField>
+                <FormField
+                  label="Years of experience"
+                  id={fieldControlId(`skills.items.${index}.years`)}
+                  error={errors[`skills.items.${index}.years`]}
+                >
+                  <Input
+                    type="number"
+                    aria-label="Years of experience for this skill"
+                    min={0}
+                    max={50}
+                    value={item.years}
+                    placeholder="Years of experience"
+                    onChange={(event) =>
+                      setSkillsList((rows) =>
+                        rows.map((row, i) =>
+                          i === index ? { ...row, years: event.target.value } : row,
+                        ),
+                      )
+                    }
+                  />
+                </FormField>
                 <Button
                   type="button"
                   variant="ghost"
@@ -1288,33 +1306,45 @@ export function StaffRegisterApplicantForm({
                 key={index}
                 className="border-border bg-surface-muted grid min-w-0 gap-4 rounded-xl border p-3 sm:grid-cols-2 sm:items-end"
               >
-                <Select
-                  value={item.languageCode}
-                  options={languages}
-                  placeholder="Choose a language"
-                  onChange={(event) =>
-                    setLanguagesList((rows) =>
-                      rows.map((row, i) =>
-                        i === index ? { ...row, languageCode: event.target.value } : row,
-                      ),
-                    )
-                  }
-                />
-                <Select
-                  value={item.proficiency}
-                  options={LANGUAGE_PROFICIENCIES.map((level) => ({
-                    value: level,
-                    label: LANGUAGE_PROFICIENCY_LABELS[level],
-                  }))}
-                  placeholder="Proficiency"
-                  onChange={(event) =>
-                    setLanguagesList((rows) =>
-                      rows.map((row, i) =>
-                        i === index ? { ...row, proficiency: event.target.value } : row,
-                      ),
-                    )
-                  }
-                />
+                <FormField
+                  label="Language"
+                  id={fieldControlId(`languages.items.${index}.languageCode`)}
+                  error={errors[`languages.items.${index}.languageCode`]}
+                >
+                  <Select
+                    value={item.languageCode}
+                    options={languages}
+                    placeholder="Choose a language"
+                    onChange={(event) =>
+                      setLanguagesList((rows) =>
+                        rows.map((row, i) =>
+                          i === index ? { ...row, languageCode: event.target.value } : row,
+                        ),
+                      )
+                    }
+                  />
+                </FormField>
+                <FormField
+                  label="Proficiency"
+                  id={fieldControlId(`languages.items.${index}.proficiency`)}
+                  error={errors[`languages.items.${index}.proficiency`]}
+                >
+                  <Select
+                    value={item.proficiency}
+                    options={LANGUAGE_PROFICIENCIES.map((level) => ({
+                      value: level,
+                      label: LANGUAGE_PROFICIENCY_LABELS[level],
+                    }))}
+                    placeholder="Proficiency"
+                    onChange={(event) =>
+                      setLanguagesList((rows) =>
+                        rows.map((row, i) =>
+                          i === index ? { ...row, proficiency: event.target.value } : row,
+                        ),
+                      )
+                    }
+                  />
+                </FormField>
                 <Button
                   type="button"
                   variant="ghost"

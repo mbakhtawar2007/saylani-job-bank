@@ -379,7 +379,7 @@ export async function submitMyCompany(ctx: SignedIn): Promise<CompanyView> {
       const to = companyMachine.transition(
         row.status,
         'SUBMIT',
-        { submissionMissing: await submissionMissing(tx, row), documentsNotAccepted: [] },
+        { submissionMissing: await submissionMissing(tx, row) },
         ctx.actor.roles,
       );
       if (await openVerification(tx, row.id)) {
@@ -468,7 +468,7 @@ export async function resubmitMyCompany(
     const to = companyMachine.transition(
       row.status,
       'RESUBMIT',
-      { submissionMissing: await submissionMissing(tx, row), documentsNotAccepted: [] },
+      { submissionMissing: await submissionMissing(tx, row) },
       ctx.actor.roles,
     );
     const round = await openVerification(tx, row.id, { forUpdate: true });
@@ -483,7 +483,7 @@ export async function resubmitMyCompany(
         {
           path: 'note',
           message:
-            'Tell the verifier what you changed or sent (at least 10 characters), or upload the document they asked for first.',
+            'Tell the verifier what you changed (at least 10 characters), or make the change they asked for first.',
         },
       ]);
     }

@@ -6,7 +6,7 @@ import { db } from '@/lib/db';
 import { deleteObject } from '@/lib/s3/storage';
 
 /**
- * Stale PENDING_UPLOAD sweep.
+ * Stale PENDING_UPLOAD sweep (applicants).
  *
  * A document row is created at presign time and leaves PENDING_UPLOAD when the
  * browser's PUT lands and confirm runs. Presigned PUTs expire in 5 minutes
@@ -15,7 +15,8 @@ import { deleteObject } from '@/lib/s3/storage';
  * a fresh row). Until this sweep runs, the abandoned rows sit in the table
  * forever and any object that did land in storage is orphaned: nothing ever
  * serves it (currentDocuments only counts UPLOADED rows) and nothing deletes
- * it.
+ * it. Company documents were removed entirely (2026-12-09), so only the
+ * applicant table is swept now.
  *
  * The sweep retires stale rows (replacedAt, the repo's "removed" marker — the
  * row stays for forensics) and deletes their storage objects best-effort. It
@@ -35,11 +36,10 @@ export interface StaleUploadSweepCounts {
 export interface StaleUploadSweepResult {
   cutoff: string;
   applicants: StaleUploadSweepCounts;
-  companies: StaleUploadSweepCounts;
 }
 
 async function sweepTable(
-  table: typeof schema.applicantDocuments | typeof schema.companyDocuments,
+  table: typeof schema.applicantDocuments,
   cutoff: Date,
 ): Promise<StaleUploadSweepCounts> {
   const stale = await db
@@ -78,13 +78,10 @@ async function sweepTable(
   return { examined: stale.length, expired: stale.length, objectsDeleted };
 }
 
-/** Expire stale PENDING_UPLOAD rows (applicants + companies) and their objects. */
+/** Expire stale PENDING_UPLOAD rows (applicants) and their objects. */
 export async function sweepStaleUploads(ctx: RequestContext): Promise<StaleUploadSweepResult> {
   const cutoff = new Date(Date.now() - STALE_UPLOAD_AFTER_HOURS * 60 * 60 * 1000);
-  const [applicants, companies] = await Promise.all([
-    sweepTable(schema.applicantDocuments, cutoff),
-    sweepTable(schema.companyDocuments, cutoff),
-  ]);
+  const applicants = await sweepTable(schema.applicantDocuments, cutoff);
   await recordAudit(ctx, {
     action: 'maintenance.stale_uploads_swept',
     entityType: 'system',
@@ -92,8 +89,7 @@ export async function sweepStaleUploads(ctx: RequestContext): Promise<StaleUploa
     metadata: {
       cutoff: cutoff.toISOString(),
       applicants,
-      companies,
     },
   });
-  return { cutoff: cutoff.toISOString(), applicants, companies };
+  return { cutoff: cutoff.toISOString(), applicants };
 }

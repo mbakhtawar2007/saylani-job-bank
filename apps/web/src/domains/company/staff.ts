@@ -9,7 +9,6 @@ import {
   VERIFICATION_STATES,
   isResubmitNoteSufficient,
   type CompanyStatus,
-  type OnboardedCompanyHeadOfficeInput,
   type Role,
   type StaffOnboardCompanyInput,
   type UpdateCompanyInput,
@@ -67,12 +66,9 @@ import {
   c,
   changedSinceInfoRequest,
   contacts,
-  currentDocuments,
   loadCompany,
-  locs,
   openVerification,
   recordTransition,
-  requiredDocumentTypes,
   submissionMissing,
   ver,
   verificationDueOn,
@@ -635,7 +631,7 @@ export async function staffOnboardCompany(
   // 2026-11-12: Super Admin and Branch Admin no longer register companies
   // (field-visit onboard) — Verifier only. `company:onboard` stays on the
   // permission table: Verifier still needs it, and the follow-up onboard
-  // steps (documents, resubmit) are unchanged.
+  // step (resubmit) is unchanged.
   if (hasRole(ctx.actor, 'SUPER_ADMIN', 'BRANCH_ADMIN')) {
     throw new ForbiddenError('Only Verifier can register companies');
   }
@@ -788,11 +784,9 @@ export async function staffOnboardCompany(
 /**
  * Records the first-counter paper review (company representative + staff signatures) and
  * sends the DRAFT company to Branch Admin review in the same step. Staff submission needs
- * what the field visit guarantees — a main contact, a branch, and at least one required
- * document uploaded (N15: a document-less company used to reach review, where VERIFY
- * then 409'd instead). The head office and full document acceptance are still the
- * Branch Admin's checks: the VERIFY guard requires every required document accepted, and
- * the Branch Admin can request anything missing.
+ * what the field visit guarantees — a main contact and a branch. Company documents
+ * were removed entirely (2026-12-09), so there is no document floor here any more:
+ * the Branch Admin verifies on the details alone.
  * Verifiers onboard and submit companies the same way; the marker must be
  * someone other than the onboarder (M9 — no self-attestation).
  */
@@ -811,7 +805,7 @@ export async function markCompanyRegistrationVerifiedSigned(
   }
   // Only a company registered by staff after a field visit has a paper form to
   // verify and sign. Employer self-registered DRAFTs must go through the
-  // employer's own submit path (with its head-office + documents checks).
+  // employer's own submit path (with its head-office + branch checks).
   const onboarding = await getCompanyOnboarding(ctx.actor, companyId);
   if (!onboarding) {
     throw new ConflictError(
@@ -849,33 +843,10 @@ export async function markCompanyRegistrationVerifiedSigned(
       const missing: string[] = [];
       if (!contactRows.some((r) => r.isPrimary)) missing.push('a main contact person');
       if (!row.branchId) missing.push('a branch');
-      // N15: require at least one required document before the company can
-      // enter Branch Admin review. Same building blocks as the Branch Admin's
-      // VERIFY completeness guard (requiredDocumentTypes /
-      // currentDocuments, see submissionMissing / documentsNotAccepted in
-      // repository.ts) — but only the ≥1 floor, not the full set: a
-      // confirmed upload is reviewStatus PENDING until the Branch Admin
-      // reviews it, so ACCEPTED cannot be required here, and the VERIFY
-      // guard still requires EVERY required document accepted. A
-      // rejected-only upload does not count (same rule submissionMissing
-      // uses: a rejected document must be replaced).
-      const [required, current] = await Promise.all([
-        requiredDocumentTypes(tx, row.legalStructure),
-        currentDocuments(tx, row.id),
-      ]);
-      const hasRequiredDocument = required.some((type) =>
-        current.some((doc) => doc.typeCode === type.code && doc.reviewStatus !== 'REJECTED'),
-      );
-      if (required.length > 0 && !hasRequiredDocument) {
-        throw new ConflictError(
-          'Upload at least one required document before marking the registration form verified and signed.',
-          { reason: 'DOCUMENTS_MISSING' },
-        );
-      }
       const to = companyMachine.transition(
         row.status,
         'SUBMIT',
-        { submissionMissing: missing, documentsNotAccepted: [] },
+        { submissionMissing: missing },
         ctx.actor.roles,
       );
       // No NTN, no duplicate to find: `eq(ntn, null)` would read as IS NULL
@@ -1011,7 +982,7 @@ export async function resubmitOnboardedCompany(
     const to = companyMachine.transition(
       row.status,
       'RESUBMIT',
-      { submissionMissing: await submissionMissing(tx, row), documentsNotAccepted: [] },
+      { submissionMissing: await submissionMissing(tx, row) },
       ctx.actor.roles,
     );
     const round = await openVerification(tx, row.id, { forUpdate: true });
@@ -1036,8 +1007,8 @@ export async function resubmitOnboardedCompany(
         {
           path: 'note',
           message: isVerifier
-            ? 'Tell the Branch Admin what you changed or sent (at least 10 characters), or upload the document they asked for first.'
-            : 'Tell the verifier what you changed or sent (at least 10 characters), or upload the document they asked for first.',
+            ? 'Tell the Branch Admin what you changed (at least 10 characters), or make the change they asked for first.'
+            : 'Tell the verifier what you changed (at least 10 characters), or make the change they asked for first.',
         },
       ]);
     }
@@ -1103,11 +1074,11 @@ export async function autoResubmitInfoRequestIfReady(
       }
 
       // Returning information to the Branch Admin is not approval; VERIFY still
-      // enforces submission completeness and accepted documents.
+      // enforces submission completeness.
       const to = companyMachine.transition(
         row.status,
         'RESUBMIT',
-        { submissionMissing: [], documentsNotAccepted: [] },
+        { submissionMissing: [] },
         ctx.actor.roles,
       );
       const now = new Date();
@@ -1146,103 +1117,6 @@ export async function autoResubmitInfoRequestIfReady(
     { audited: false },
   );
   return resubmitted;
-}
-
-/**
- * Set the head office of a field-visit-onboarded company. The onboard form
- * only records the address as a note, so these companies reach the verifier
- * with no location row — and the VERIFY guard now requires one. The
- * onboarder supplies it while the company is a draft; a verifier may fill it
- * in response to a Branch Admin's information request. The city must be an
- * active master-data CITY code.
- */
-export async function setOnboardedCompanyHeadOffice(
-  ctx: SignedIn,
-  companyId: string,
-  input: OnboardedCompanyHeadOfficeInput,
-): Promise<CompanyView> {
-  const isVerifier =
-    hasRole(ctx.actor, 'VERIFIER') && !hasRole(ctx.actor, 'SUPER_ADMIN', 'BRANCH_ADMIN');
-  const company = await loadCompany(db, companyId);
-  const verifierInfoResponse = isVerifier && company.status === 'INFO_REQUESTED';
-  if (!verifierInfoResponse) assertPermission(ctx.actor, 'company:onboard');
-  if (!isSuperAdmin(ctx.actor)) {
-    assertBranchAccess(ctx.actor, company.branchId, {
-      entityType: 'company',
-      entityId: company.id,
-    });
-  }
-  const onboarding = await getCompanyOnboarding(ctx.actor, companyId);
-  if (!onboarding) {
-    throw new ConflictError(
-      'Only a company registered after a field visit can have its head office set this way.',
-      { reason: 'NOT_ONBOARDED' },
-    );
-  }
-  // Audit 2026-11-11 (L-08): separation of duties — the staff member who
-  // onboarded the company must not single-handedly set its head office.
-  // A colleague (or Branch/Super Admin, who hold company:onboard) does it.
-  if (company.createdBy === ctx.actor.userId && !verifierInfoResponse) {
-    throw new ConflictError(
-      'You cannot set the head office of a company you onboarded yourself. Ask another staff member in your branch.',
-      { reason: 'SELF_ATTESTATION' },
-    );
-  }
-  if (company.status !== 'DRAFT' && company.status !== 'INFO_REQUESTED') {
-    throw new ConflictError(
-      'The head office can only be set while the company is a draft or waiting for more information.',
-    );
-  }
-  await assertActiveMasterData(db, 'CITY', [input.cityCode], () => 'cityCode');
-  await runCommand(ctx, async ({ tx, audit }) => {
-    const row = await loadCompany(tx, companyId, { forUpdate: true });
-    if (verifierInfoResponse) {
-      const round = await openVerification(tx, row.id);
-      if (
-        row.status !== 'INFO_REQUESTED' ||
-        !round ||
-        round.state !== 'INFO_REQUESTED' ||
-        (round.assignedVerifierId !== null && round.assignedVerifierId !== ctx.actor.userId)
-      ) {
-        throw new ForbiddenError(
-          'Only the assigned verifier can complete this information request.',
-        );
-      }
-    }
-    const values = {
-      label: 'Head office',
-      addressLine: input.addressLine,
-      cityCode: input.cityCode,
-      areaCode: input.areaCode ?? null,
-      location: input.location,
-    };
-    const [hq] = await tx
-      .select({ id: locs.id })
-      .from(locs)
-      .where(and(eq(locs.companyId, row.id), eq(locs.kind, 'HQ')));
-    if (hq) await tx.update(locs).set(values).where(eq(locs.id, hq.id));
-    else await tx.insert(locs).values({ companyId: row.id, kind: 'HQ', ...values });
-    audit({
-      action: 'company.set_head_office',
-      entityType: 'company',
-      entityId: row.id,
-      branchId: row.branchId,
-    });
-  });
-  if (verifierInfoResponse) {
-    await autoResubmitInfoRequestIfReady(
-      ctx,
-      companyId,
-      'Verifier saved the requested head office information.',
-    );
-  }
-  const view = await getCompanyDetail(ctx.actor, companyId);
-  await notifyBranchAdmins(ctx, view.branch?.id ?? null, {
-    title: 'Company head office updated',
-    body: `The head-office information for ${view.details.legalName} was updated.`,
-    data: { section: 'companies', companyId },
-  });
-  return view;
 }
 
 const LEGAL_FIELDS = new Set<string>(COMPANY_LEGAL_FIELDS);

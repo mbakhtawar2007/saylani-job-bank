@@ -384,7 +384,7 @@ function StaffSignIn({ next, onBack }: { next: string | null; onBack: () => void
         Change role
       </button>
       <form className="grid gap-4" onSubmit={submit} noValidate>
-        <FormField label="Email" required>
+        <FormField label="Email" required error={fieldError(error, 'email')}>
           <Input
             type="email"
             autoComplete="username"
@@ -393,7 +393,7 @@ function StaffSignIn({ next, onBack }: { next: string | null; onBack: () => void
             startAdornment={<Mail aria-hidden="true" />}
           />
         </FormField>
-        <FormField label="Password" required>
+        <FormField label="Password" required error={fieldError(error, 'password')}>
           <Input
             type={showPw ? 'text' : 'password'}
             autoComplete="current-password"

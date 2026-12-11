@@ -30,6 +30,25 @@ describe('companyMachine (audit H20, M24)', () => {
     );
   });
 
+  it('VERIFY is blocked only by a missing main contact or branch — no documents, no head office', () => {
+    // Company documents were removed entirely (2026-12-09): the VERIFY
+    // guard no longer knows about documents or the head office. A
+    // field-visit DRAFT with a contact and a branch verifies.
+    expect(() =>
+      companyMachine.transition(
+        'DRAFT',
+        'VERIFY',
+        { submissionMissing: ['a main contact person'] },
+        ['BRANCH_ADMIN'],
+      ),
+    ).toThrow('Complete the submission first (a main contact person)');
+    expect(() =>
+      companyMachine.transition('DRAFT', 'VERIFY', { submissionMissing: ['a branch'] }, [
+        'BRANCH_ADMIN',
+      ]),
+    ).toThrow('Complete the submission first (a branch)');
+  });
+
   it('Verifier can no longer verify, reject or request info', () => {
     expect(() => companyMachine.transition('DRAFT', 'VERIFY', READY, ['VERIFIER'])).toThrow(
       ForbiddenError,

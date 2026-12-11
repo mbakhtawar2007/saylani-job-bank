@@ -17,10 +17,9 @@ import {
 import { ArrowLeft, ArrowRight, CheckCircle2, Send } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Badge, Input, Select, StatusPill, Textarea } from '@/components/atoms';
+import { Button, Input, Select, StatusPill, Textarea } from '@/components/atoms';
 import { ErrorBanner, FormField, PhoneInput } from '@/components/molecules';
 import { apiFetch, ApiClientError } from '@/lib/api/client';
-import { putWithProgress } from '@/lib/upload/put-with-progress';
 import type { CompanyView } from '@/domains/company';
 import { normalizePkMobile } from '@/lib/format/phone';
 import {
@@ -35,7 +34,7 @@ import {
   type FieldErrors,
 } from '../../../_components/applicants/form';
 
-type WizardStep = 'details' | 'contacts' | 'location' | 'documents' | 'submit';
+type WizardStep = 'details' | 'contacts' | 'location' | 'submit';
 
 const STEPS: { id: WizardStep; label: string; title: string; description: string }[] = [
   {
@@ -55,12 +54,6 @@ const STEPS: { id: WizardStep; label: string; title: string; description: string
     label: 'Location',
     title: 'Head office location',
     description: 'Add your office address so we can connect you to a nearby branch.',
-  },
-  {
-    id: 'documents',
-    label: 'Documents',
-    title: 'Company documents',
-    description: 'Upload the documents needed to verify your business.',
   },
   {
     id: 'submit',
@@ -900,195 +893,6 @@ function LocationStep({
   );
 }
 
-// ─── Documents step ─────────────────────────────────────────────────────
-
-/** What each side of the authorised person's CNIC needs (migration 0040). */
-const DOCUMENT_HINTS: Record<string, string> = {
-  AUTHORISED_PERSON_CNIC_FRONT: 'Upload a clear photo of the front of the CNIC.',
-  AUTHORISED_PERSON_CNIC_BACK: 'Upload a clear photo of the back of the CNIC.',
-};
-
-function DocumentsStep({
-  company,
-  onSaved,
-}: {
-  company: CompanyView;
-  onSaved: (c: CompanyView) => void;
-}) {
-  const [uploading, setUploading] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [company_, setCompany_] = useState(company);
-  const [previews, setPreviews] = useState<Record<string, string>>({});
-
-  function previewFile(typeCode: string, file: File) {
-    if (!file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      if (ev.target?.result)
-        setPreviews((p) => ({ ...p, [typeCode]: ev.target!.result as string }));
-    };
-    reader.readAsDataURL(file);
-  }
-
-  // The file name is never checked: phone photos are usually named
-  // IMG_1234.jpg, and the old CNIC name check ("cnic|id|nic|identity")
-  // rejected those outright, so CNIC uploads failed while NTN/SECP went
-  // through. Only size and type are checked; the server enforces the same
-  // rules from the document type's own meta on presign.
-  function validateDocument(typeCode: string, file: File): string | null {
-    const MAX_SIZE = 5 * 1024 * 1024;
-    if (file.size > MAX_SIZE) return 'File is too large. Maximum size is 5 MB.';
-    if (typeCode.startsWith('AUTHORISED_PERSON_CNIC')) {
-      // CNIC front/back are photos, like the applicant-side CNIC_FRONT /
-      // CNIC_BACK types: JPG or PNG only, no PDF.
-      if (!['image/jpeg', 'image/png'].includes(file.type))
-        return 'Upload a JPG or PNG photo of the CNIC.';
-      return null;
-    }
-    const allowed = ['image/jpeg', 'image/png', 'application/pdf'];
-    if (!allowed.includes(file.type)) return 'Only JPG, PNG, or PDF files are accepted.';
-    return null;
-  }
-
-  async function upload(typeCode: string, file: File) {
-    setUploading(typeCode);
-    setError(null);
-    try {
-      const { data: presign } = await apiFetch<{
-        documentId: string;
-        upload: { url: string; headers?: Record<string, string> };
-      }>('/api/v1/companies/me/documents', {
-        method: 'POST',
-        body: { typeCode, fileName: file.name, contentType: file.type, sizeBytes: file.size },
-      });
-
-      // 2026-11-13 ("Failed to fetch" in this step): the old code did a
-      // bare fetch() PUT with none of the upload headers, while the
-      // applicant and staff uploaders both use putWithProgress with
-      // presign.upload.headers — the server checks the Content-Type
-      // against the approved upload, so the PUT could be rejected, and
-      // any network failure surfaced as the raw browser "Failed to fetch".
-      // Use the same helper as everywhere else: the upload headers, and a
-      // readable "Network error during upload" / "Upload failed (HTTP …)" instead.
-      await putWithProgress({
-        url: presign.upload.url,
-        file,
-        headers: presign.upload.headers,
-      });
-
-      const { data: saved } = await apiFetch<CompanyView>(
-        `/api/v1/companies/me/documents/${presign.documentId}/confirm`,
-        { method: 'POST' },
-      );
-      setCompany_(saved);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setUploading(null);
-    }
-  }
-
-  // Optional documents (NTN certificate, SECP registration, address
-  // proof since 2026-11-13) render in the same list with an "Optional"
-  // badge instead of "Required" — uploadable, never blocking submit.
-  const optionalDocuments = company_.optionalDocuments ?? [];
-
-  function renderDocument(code: string, required: boolean) {
-    const uploaded = company_.documents.find(
-      (d) => d.typeCode === code && d.reviewStatus !== 'REJECTED',
-    );
-    const hint = DOCUMENT_HINTS[code];
-    return (
-      <div key={code} className="border-border grid gap-2 rounded-xl border p-4">
-        <div className="flex items-center justify-between">
-          <span className="text-fg text-sm font-medium">{code.replace(/_/g, ' ')}</span>
-          {uploaded ? (
-            <Badge tone="success">Uploaded</Badge>
-          ) : required ? (
-            <Badge tone="neutral">Required</Badge>
-          ) : (
-            <Badge tone="neutral">Optional</Badge>
-          )}
-        </div>
-        {hint && <p className="text-fg-muted text-xs">{hint}</p>}
-        {!required && !uploaded && (
-          <p className="text-fg-muted text-xs">Optional — you can submit without it.</p>
-        )}
-        {uploaded && (
-          <p className="text-fg-muted text-xs">
-            {uploaded.fileName}
-            {uploaded.reviewStatus === 'ACCEPTED' && ' · Accepted by verifier'}
-          </p>
-        )}
-        {previews[code] && (
-          // Audit 2026-11-11 (L-37): kept as <img> — this is a data: URL
-          // of bytes the user just uploaded (FileReader), with unknown
-          // dimensions; there is nothing for next/image to optimise and
-          // no width/height to give it.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={previews[code]}
-            alt={`Preview of ${code.replace(/_/g, ' ')}`}
-            className="mt-1 h-20 w-auto rounded-lg object-cover"
-          />
-        )}
-        <label className="cursor-pointer">
-          <input
-            type="file"
-            id={`company-document-upload-${code}`}
-            name={`company-document-upload-${code}`}
-            accept={
-              code.startsWith('AUTHORISED_PERSON_CNIC') ? '.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png'
-            }
-            className="sr-only"
-            disabled={uploading === code}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const problem = validateDocument(code, file);
-              if (problem) {
-                setError(problem);
-                return;
-              }
-              setError(null);
-              previewFile(code, file);
-              void upload(code, file);
-            }}
-          />
-          <span className="text-accent text-sm underline underline-offset-4">
-            {uploading === code ? 'Uploading…' : uploaded ? 'Replace' : 'Upload'}
-          </span>
-        </label>
-      </div>
-    );
-  }
-
-  return (
-    <div className="grid gap-4">
-      <p className="text-fg-muted text-sm">
-        Upload the required documents. Accepted formats: PDF, JPG or PNG, up to 5 MB each. Documents
-        marked Optional can be skipped.
-      </p>
-      {company_.requiredDocuments.length === 0 && optionalDocuments.length === 0 && (
-        <p className="text-fg-muted text-sm">
-          No documents required for your business type yet. Continue to submit.
-        </p>
-      )}
-      {company_.requiredDocuments.map((code) => renderDocument(code, true))}
-      {optionalDocuments.map((code) => renderDocument(code, false))}
-      <ErrorBanner error={error ?? undefined} operation="Save company" />
-      <Button
-        onClick={() => onSaved(company_)}
-        fullWidth
-        rightIcon={<ArrowRight />}
-        disabled={!!uploading}
-      >
-        Continue
-      </Button>
-    </div>
-  );
-}
-
 // ─── Submit step ────────────────────────────────────────────────────────
 
 function SubmitStep({
@@ -1108,14 +912,9 @@ function SubmitStep({
   const canSubmit = company.status === 'DRAFT' || company.status === 'REJECTED';
   const canResubmit = company.status === 'INFO_REQUESTED';
 
-  // M18: sending back needs a note saying what changed, or a document uploaded
-  // after the verifier's request — otherwise an unchanged company would bounce
-  // back and burn a fresh SLA.
-  const infoRequestedAt = company.verification?.infoRequestedAt ?? null;
-  const hasNewDocument =
-    !!infoRequestedAt &&
-    company.documents.some((d) => !!d.uploadedAt && d.uploadedAt > infoRequestedAt);
-  const canSendBack = isResubmitNoteSufficient(note) || hasNewDocument;
+  // M18: sending back needs a note saying what changed — otherwise an
+  // unchanged company would bounce back and burn a fresh SLA.
+  const canSendBack = isResubmitNoteSufficient(note);
 
   async function submit() {
     setPending(true);
@@ -1174,10 +973,6 @@ function SubmitStep({
             <dt className="text-fg-muted w-32 shrink-0">Contacts</dt>
             <dd className="text-fg">{company.contacts.length}</dd>
           </div>
-          <div className="flex gap-2">
-            <dt className="text-fg-muted w-32 shrink-0">Documents</dt>
-            <dd className="text-fg">{company.documents.length} uploaded</dd>
-          </div>
         </dl>
         {company.missing.length > 0 && (
           <div className="bg-warning-soft text-warning-soft-fg grid gap-1 rounded-lg p-3 text-sm">
@@ -1202,15 +997,11 @@ function SubmitStep({
         <FormField
           label="What did you change or send?"
           error={noteError ?? undefined}
-          hint={
-            hasNewDocument
-              ? 'A document you uploaded after the request is attached — you can send it back now, or add a note as well.'
-              : `Write at least ${RESUBMIT_NOTE_MIN_LENGTH} characters so the verifier knows what changed.`
-          }
+          hint={`Write at least ${RESUBMIT_NOTE_MIN_LENGTH} characters so the verifier knows what changed.`}
         >
           <Textarea
             rows={3}
-            placeholder="e.g. Uploaded the renewed NTN certificate and corrected the head office address."
+            placeholder="e.g. Corrected the head office address and updated the contact person."
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
@@ -1368,9 +1159,6 @@ export function CompanyWizard({
         )}
         {currentStep === 'location' && company && (
           <LocationStep company={company} onSaved={saved} />
-        )}
-        {currentStep === 'documents' && company && (
-          <DocumentsStep company={company} onSaved={saved} />
         )}
         {currentStep === 'submit' && company && (
           <SubmitStep

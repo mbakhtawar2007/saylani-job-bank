@@ -13,14 +13,14 @@ import { ArrowLeft, ExternalLink, Pause, Pencil, Play, PlusCircle, Printer } fro
 import NextLink from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge, Button, Input, Select, StatusPill, Textarea } from '@/components/atoms';
 import { FormField, KeyValue, toast } from '@/components/molecules';
-import { apiFetch, friendlyApiError } from '@/lib/api/client';
+import { ApiClientError, apiFetch, friendlyApiError } from '@/lib/api/client';
 import { formatDate } from '@/lib/format/date';
-import { putWithProgress } from '@/lib/upload/put-with-progress';
 import type { CompanyOnboarding, CompanyView } from '@/domains/company';
 import type { JobView } from '@/domains/job';
+import { toFieldErrors, type FieldErrors } from '@/app/(dashboard)/_components/applicants/form';
 import { CompanyRegistrationFormPrint } from '@/app/(dashboard)/_components/companies/CompanyRegistrationFormPrint';
 import { JobManagementPanel } from '@/app/(dashboard)/_components/jobs/JobManagementPanel';
 
@@ -29,15 +29,6 @@ interface MasterDataOption {
   code: string;
   label: string;
   parentId: string | null;
-}
-
-interface GeocodeResult {
-  lat: number;
-  lng: number;
-  addressLine: string;
-  cityCode: string | null;
-  cityLabel: string | null;
-  display: string;
 }
 
 const STATUS_PILL: Record<
@@ -73,7 +64,7 @@ export function StaffCompanyPanel({
   canSuspend: boolean;
   canManage: boolean;
   canOnboard?: boolean;
-  /** Branch Admin review: verify, reject, request info, review documents. */
+  /** Branch Admin review: verify, reject, request info. */
   canVerify?: boolean;
   jobs: JobView[];
   canManageJobs: boolean;
@@ -104,6 +95,29 @@ export function StaffCompanyPanel({
   const [company_, setCompany_] = useState(company);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // One per-field error record for the panel's review/suspend/
+  // resubmit forms (E1/E4/E5/E8): a 422's issues land under the field they
+  // belong to; message-only/state/permission errors keep the banner + toast.
+  const [errors, setErrors] = useState<FieldErrors>({});
+  /** Clear one field's error once the user starts fixing it. */
+  function clearFieldError(key: string) {
+    setErrors((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
+  /** A 422's issues go under their fields; anything else keeps banner + toast. */
+  function handleActionError(err: unknown) {
+    if (err instanceof ApiClientError && err.issues.length > 0) {
+      setErrors(toFieldErrors(err.issues));
+      return;
+    }
+    const message = friendlyApiError(err);
+    setError(message);
+    toast.error(message);
+  }
   const [suspendNote, setSuspendNote] = useState('');
   const [showSuspendForm, setShowSuspendForm] = useState(false);
   const [resubmitNote, setResubmitNote] = useState('');
@@ -118,48 +132,9 @@ export function StaffCompanyPanel({
   const [verifiedSigned, setVerifiedSigned] = useState(
     Boolean(company.registrationVerifiedSignedAt),
   );
-  const [uploadingDoc, setUploadingDoc] = useState<string | null>(null);
-  // Onboard upload (F1): for an onboarded DRAFT that has not been marked
-  // verified & signed yet — the same condition as the verified-signed button —
-  // and while the company is INFO_REQUESTED, when the Branch Admin asked for
-  // more and the onboarder is supplying it.
-  const canUploadDocs = Boolean(
-    canOnboard &&
-    onboarding &&
-    ((company_.status === 'DRAFT' && !verifiedSigned) || company_.status === 'INFO_REQUESTED'),
-  );
-  const canUploadCompanyDocuments = Boolean(company_.branch);
-  const hasRequiredDocumentForSignature =
-    company_.requiredDocuments.length === 0 ||
-    company_.requiredDocuments.every((code) =>
-      company_.documents.some(
-        (document) => document.typeCode === code && document.reviewStatus !== 'REJECTED',
-      ),
-    );
-  const missingSignaturePrerequisites = [
-    ...(!company_.headOffice ? ['head office'] : []),
-    ...(!hasRequiredDocumentForSignature ? ['required CNIC/document uploads'] : []),
-  ];
-  const signaturePrerequisiteReason =
-    missingSignaturePrerequisites.length > 0
-      ? `Missing: ${missingSignaturePrerequisites.join(' and ')}`
-      : '';
   const [industries, setIndustries] = useState<MasterDataOption[]>([]);
   const [cities, setCities] = useState<MasterDataOption[]>([]);
   const [areas, setAreas] = useState<MasterDataOption[]>([]);
-  // Head office form (H3): the onboard form only records the address as a
-  // note, so onboarded companies reach review with no location row.
-  const [showHqForm, setShowHqForm] = useState(false);
-  const [hqAddress, setHqAddress] = useState('');
-  const [hqCity, setHqCity] = useState('');
-  const [hqArea, setHqArea] = useState('');
-  const [hqLat, setHqLat] = useState(0);
-  const [hqLng, setHqLng] = useState(0);
-  const [hqSearch, setHqSearch] = useState('');
-  const [hqSuggestions, setHqSuggestions] = useState<GeocodeResult[]>([]);
-  const [hqSearching, setHqSearching] = useState(false);
-  const [showHqSuggestions, setShowHqSuggestions] = useState(false);
-  const hqDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setPrintReady(true);
@@ -182,7 +157,7 @@ export function StaffCompanyPanel({
         if (active) setCities(data ?? []);
       })
       .catch(() => {
-        // City select falls back to an empty list; the head-office form stays unusable until it loads.
+        // City labels fall back to the raw city codes on the head-office display.
       });
     apiFetch<MasterDataOption[]>('/api/v1/master-data?type=AREA')
       .then(({ data }) => {
@@ -195,16 +170,6 @@ export function StaffCompanyPanel({
       active = false;
     };
   }, []);
-
-  // V-2: the head-office Area is a picker over the chosen city's AREA master
-  // data — typed labels like "Gulshan-e-Iqbal" are not AREA codes, so the
-  // server rejected them with the shared code-format message.
-  const hqAreaOptions = (() => {
-    const city = cities.find((c) => c.code === hqCity);
-    return areas
-      .filter((a) => !city || a.parentId === city.id)
-      .map((a) => ({ value: a.code, label: a.label }));
-  })();
 
   const industryLabel =
     industries.find((i) => i.code === company_.details.industryCode)?.label ?? null;
@@ -238,58 +203,12 @@ export function StaffCompanyPanel({
       setCompany_(saved);
       setShowSuspendForm(false);
       setSuspendNote('');
+      setErrors({});
       toast.success(status === 'SUSPENDED' ? 'Company suspended.' : 'Company reinstated.');
     } catch (err) {
-      const message = friendlyApiError(err);
-      setError(message);
-      toast.error(message);
+      handleActionError(err);
     } finally {
       setPending(null);
-    }
-  }
-
-  async function getDocUrl(docId: string) {
-    try {
-      const { data } = await apiFetch<{ url: string; expiresIn: number }>(
-        `/api/v1/companies/${company_.id}/documents/${docId}/url`,
-      );
-      window.open(data.url, '_blank');
-    } catch (err) {
-      const message = friendlyApiError(err);
-      setError(message);
-      toast.error(message);
-    }
-  }
-
-  /**
-   * Staff document upload: presign → PUT to the app's upload route → confirm.
-   * Size and type are enforced server-side by the presign step; a rejected file surfaces the server's message in the panel error banner.
-   * Uploading a file of a type that already has one replaces it on confirm.
-   */
-  async function uploadDocument(typeCode: string, file: File) {
-    setUploadingDoc(typeCode);
-    setError(null);
-    try {
-      const { data: presign } = await apiFetch<{
-        documentId: string;
-        upload: { url: string; headers: Record<string, string> };
-      }>(`/api/v1/companies/${company_.id}/documents`, {
-        method: 'POST',
-        body: { typeCode, fileName: file.name, contentType: file.type, sizeBytes: file.size },
-      });
-      await putWithProgress({ url: presign.upload.url, file, headers: presign.upload.headers });
-      const { data: saved } = await apiFetch<CompanyView>(
-        `/api/v1/companies/${company_.id}/documents/${presign.documentId}/confirm`,
-        { method: 'POST' },
-      );
-      setCompany_(saved);
-      toast.success('Document uploaded.');
-    } catch (err) {
-      const message = friendlyApiError(err);
-      setError(message);
-      toast.error(message);
-    } finally {
-      setUploadingDoc(null);
     }
   }
 
@@ -305,12 +224,6 @@ export function StaffCompanyPanel({
     'RESUBMITTED',
   ];
   const canReview = canVerify && REVIEWABLE_STATUSES.includes(company_.status);
-  const requiredDocumentsToAccept = company_.requiredDocuments.filter(
-    (code) =>
-      !company_.documents.some(
-        (document) => document.typeCode === code && document.reviewStatus === 'ACCEPTED',
-      ),
-  );
   const paperFormSignedForCurrentRound =
     !onboarding ||
     Boolean(
@@ -324,22 +237,24 @@ export function StaffCompanyPanel({
   const canAcceptResubmission = Boolean(
     isBranchAdminRoute && canVerify && company_.status === 'RESUBMITTED',
   );
+  // What still blocks Verify, in the reviewer's words. Company documents
+  // were removed entirely (2026-12-09) and the head office is no longer a
+  // gate: a field-visit DRAFT needs only a main contact and a branch. The
+  // paper-form attestation still blocks the rounds where the server requires
+  // a current one — field-visit companies in DRAFT or RESUBMITTED are
+  // verified/signed as part of verify itself (verifyCompany), so the blocker
+  // must not appear for them.
+  const paperFormBlockerApplies = Boolean(
+    onboarding && company_.status !== 'DRAFT' && company_.status !== 'RESUBMITTED',
+  );
   const verificationBlockers = [
     ...(company_.contacts.some((contact) => contact.isPrimary)
       ? []
       : ['add a main contact person']),
-    ...(!company_.headOffice || !company_.branch
-      ? ['set the head office location and branch']
+    ...(!company_.branch ? ['set the branch'] : []),
+    ...(paperFormBlockerApplies && !paperFormSignedForCurrentRound
+      ? ['mark the paper registration form verified and signed']
       : []),
-    ...requiredDocumentsToAccept.map((code) => {
-      const current = company_.documents.find((document) => document.typeCode === code);
-      return current && current.reviewStatus !== 'REJECTED'
-        ? `accept ${code.replace(/_/g, ' ')}`
-        : `upload ${code.replace(/_/g, ' ')}`;
-    }),
-    ...(paperFormSignedForCurrentRound || canFinalizeReturnedOnboarding
-      ? []
-      : ['mark the paper registration form verified and signed']),
   ];
   const canVerifyCompany = verificationBlockers.length === 0;
   const [showInfoForm, setShowInfoForm] = useState(false);
@@ -347,9 +262,6 @@ export function StaffCompanyPanel({
   const [infoText, setInfoText] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const [rejectNote, setRejectNote] = useState('');
-  const [docRejectId, setDocRejectId] = useState<string | null>(null);
-  const [docRejectNote, setDocRejectNote] = useState('');
-
   async function callReviewAction(action: string, body?: Record<string, unknown>) {
     setPending(action);
     setError(null);
@@ -365,6 +277,7 @@ export function StaffCompanyPanel({
       setInfoText('');
       setRejectReason('');
       setRejectNote('');
+      setErrors({});
       const messages: Record<string, string> = {
         verify: 'Company verified.',
         'request-info': 'Request for information sent.',
@@ -372,36 +285,7 @@ export function StaffCompanyPanel({
       };
       toast.success(messages[action] ?? 'Saved.');
     } catch (err) {
-      const message = friendlyApiError(err);
-      setError(message);
-      toast.error(message);
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function reviewDoc(docId: string, decision: 'ACCEPTED' | 'REJECTED', note?: string) {
-    setPending(`doc-${docId}`);
-    setError(null);
-    try {
-      const { data: saved } = await apiFetch<CompanyView>(
-        `/api/v1/companies/${company_.id}/documents/${docId}/review`,
-        {
-          method: 'PATCH',
-          body: { decision, note: note ?? null },
-          idempotencyKey: crypto.randomUUID(),
-        },
-      );
-      setCompany_(saved);
-      setDocRejectId(null);
-      setDocRejectNote('');
-      toast.success(
-        decision === 'ACCEPTED' ? 'Document accepted.' : 'Document rejected and noted.',
-      );
-    } catch (err) {
-      const message = friendlyApiError(err);
-      setError(message);
-      toast.error(message);
+      handleActionError(err);
     } finally {
       setPending(null);
     }
@@ -428,107 +312,6 @@ export function StaffCompanyPanel({
     }
   }
 
-  function onHqSearchChange(value: string) {
-    setHqSearch(value);
-    if (hqDebounceRef.current) clearTimeout(hqDebounceRef.current);
-    if (value.trim().length < 3) {
-      setHqSuggestions([]);
-      setShowHqSuggestions(false);
-      return;
-    }
-    hqDebounceRef.current = setTimeout(async () => {
-      setHqSearching(true);
-      try {
-        const { data } = await apiFetch<GeocodeResult[]>(
-          `/api/v1/geocode/search?q=${encodeURIComponent(value)}`,
-        );
-        setHqSuggestions(data ?? []);
-        setShowHqSuggestions((data ?? []).length > 0);
-      } catch {
-        setHqSuggestions([]);
-        setShowHqSuggestions(false);
-      } finally {
-        setHqSearching(false);
-      }
-    }, 500);
-  }
-
-  function pickHqSuggestion(r: GeocodeResult) {
-    setHqLat(r.lat);
-    setHqLng(r.lng);
-    // Keep the user's Search address text. The suggestion only fills the
-    // separate full-address and structured city/area fields.
-    if (hqAddress.trim().length === 0) setHqAddress(r.addressLine);
-    if (r.cityCode && cities.some((c) => c.code === r.cityCode)) setHqCity(r.cityCode);
-    if (r.addressLine) {
-      const matchingArea = areas.find(
-        (area) =>
-          r.addressLine.toLowerCase().includes(area.label.toLowerCase()) ||
-          r.display.toLowerCase().includes(area.label.toLowerCase()),
-      );
-      if (matchingArea) setHqArea(matchingArea.code);
-    }
-    setHqSuggestions([]);
-    setShowHqSuggestions(false);
-  }
-
-  async function saveHeadOffice() {
-    setPending('head-office');
-    setError(null);
-    // If no place was picked from the suggestions, try to locate the typed
-    // address first so the coordinates are still recorded.
-    let lat = hqLat;
-    let lng = hqLng;
-    if (lat === 0 && lng === 0) {
-      const cityLabel = cities.find((c) => c.code === hqCity)?.label ?? hqCity;
-      try {
-        const { data } = await apiFetch<GeocodeResult[]>(
-          `/api/v1/geocode/search?q=${encodeURIComponent(`${hqAddress}, ${cityLabel}`)}`,
-        );
-        const match = data?.[0];
-        if (match) {
-          lat = match.lat;
-          lng = match.lng;
-          setHqLat(lat);
-          setHqLng(lng);
-        }
-      } catch {
-        // Leave the coordinates unset; the error below explains how to fix it.
-      }
-    }
-    if (lat === 0 && lng === 0) {
-      const message =
-        'We could not find coordinates for that address. Search for the address above and pick the matching place, then save again.';
-      setError(message);
-      toast.error(message);
-      setPending(null);
-      return;
-    }
-    try {
-      const { data: saved } = await apiFetch<CompanyView>(
-        `/api/v1/companies/${company_.id}/head-office`,
-        {
-          method: 'POST',
-          body: {
-            location: { lat, lng },
-            addressLine: hqAddress,
-            cityCode: hqCity,
-            areaCode: hqArea || undefined,
-          },
-        },
-      );
-      setCompany_(saved);
-      setShowHqForm(false);
-      toast.success('Head office saved.');
-    } catch (err) {
-      const message = friendlyApiError(err);
-      setError(message);
-      toast.error(message);
-    } finally {
-      setPending(null);
-    }
-  }
-
   async function resubmitOnboarded() {
     setPending('resubmit');
     setError(null);
@@ -540,11 +323,10 @@ export function StaffCompanyPanel({
       setCompany_(saved);
       setShowResubmitForm(false);
       setResubmitNote('');
+      setErrors({});
       toast.success('Company sent back for review.');
     } catch (err) {
-      const message = friendlyApiError(err);
-      setError(message);
-      toast.error(message);
+      handleActionError(err);
     } finally {
       setPending(null);
     }
@@ -705,27 +487,23 @@ export function StaffCompanyPanel({
             {canOnboard && onboarding && company_.status === 'DRAFT' && !verifiedSigned && (
               <Button
                 loading={pending === 'verified-signed'}
-                disabled={missingSignaturePrerequisites.length > 0}
-                title={signaturePrerequisiteReason || undefined}
                 onClick={() => void markAsVerifiedSigned()}
               >
                 Mark as verified &amp; signed
               </Button>
             )}
-            {signaturePrerequisiteReason &&
-              canOnboard &&
-              company_.status === 'DRAFT' &&
-              !verifiedSigned && (
-                <p className="text-fg-muted text-sm" role="status">
-                  {signaturePrerequisiteReason}.
-                </p>
-              )}
             {canOnboard &&
               !isVerifierRoute &&
               onboarding &&
               company_.status === 'INFO_REQUESTED' &&
               !showResubmitForm && (
-                <Button loading={pending === 'resubmit'} onClick={() => setShowResubmitForm(true)}>
+                <Button
+                  loading={pending === 'resubmit'}
+                  onClick={() => {
+                    setShowResubmitForm(true);
+                    setErrors({});
+                  }}
+                >
                   Send back for review
                 </Button>
               )}
@@ -740,7 +518,10 @@ export function StaffCompanyPanel({
               <Button
                 variant="danger"
                 leftIcon={<Pause />}
-                onClick={() => setShowSuspendForm(true)}
+                onClick={() => {
+                  setShowSuspendForm(true);
+                  setErrors({});
+                }}
               >
                 Suspend
               </Button>
@@ -778,8 +559,8 @@ export function StaffCompanyPanel({
           <h2 className="text-fg font-semibold">Review &amp; verify</h2>
           <p className="text-fg-muted text-sm">
             {company_.status === 'DRAFT'
-              ? 'This company was registered by a Verification Officer and is waiting for your review. Verify it once the documents below are accepted and the details check out.'
-              : 'Review the documents below, then verify, ask for more information, or reject.'}
+              ? 'This company was registered by a Verification Officer and is waiting for your review. Verify it once the details check out.'
+              : 'Review the details, then verify, ask for more information, or reject.'}
           </p>
           <div className="flex flex-wrap gap-2">
             {!canAcceptResubmission && !canFinalizeReturnedOnboarding && (
@@ -792,12 +573,24 @@ export function StaffCompanyPanel({
               </Button>
             )}
             {!showInfoForm && (
-              <Button variant="secondary" onClick={() => setShowInfoForm(true)}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setShowInfoForm(true);
+                  setErrors({});
+                }}
+              >
                 Request more info
               </Button>
             )}
             {!showRejectForm && (
-              <Button variant="danger" onClick={() => setShowRejectForm(true)}>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setShowRejectForm(true);
+                  setErrors({});
+                }}
+              >
                 Reject
               </Button>
             )}
@@ -809,11 +602,14 @@ export function StaffCompanyPanel({
           )}
           {showInfoForm && (
             <div className="grid gap-2">
-              <FormField label="What information do you need?" required>
+              <FormField label="What information do you need?" required error={errors.note}>
                 <Textarea
                   rows={3}
                   value={infoText}
-                  onChange={(e) => setInfoText(e.target.value)}
+                  onChange={(e) => {
+                    setInfoText(e.target.value);
+                    clearFieldError('note');
+                  }}
                   placeholder="Say what is missing, so the company can fix it…"
                 />
               </FormField>
@@ -830,6 +626,7 @@ export function StaffCompanyPanel({
                   onClick={() => {
                     setShowInfoForm(false);
                     setInfoText('');
+                    setErrors({});
                   }}
                 >
                   Cancel
@@ -839,10 +636,13 @@ export function StaffCompanyPanel({
           )}
           {showRejectForm && (
             <div className="grid gap-2">
-              <FormField label="Reason" required>
+              <FormField label="Reason" required error={errors.reasonCode}>
                 <Select
                   value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
+                  onChange={(e) => {
+                    setRejectReason(e.target.value);
+                    clearFieldError('reasonCode');
+                  }}
                   options={[
                     { value: '', label: 'Choose a reason' },
                     { value: 'INVALID_DOCUMENTS', label: 'Invalid or forged documents' },
@@ -851,11 +651,14 @@ export function StaffCompanyPanel({
                   ]}
                 />
               </FormField>
-              <FormField label="Note" required>
+              <FormField label="Note" required error={errors.note}>
                 <Textarea
                   rows={3}
                   value={rejectNote}
-                  onChange={(e) => setRejectNote(e.target.value)}
+                  onChange={(e) => {
+                    setRejectNote(e.target.value);
+                    clearFieldError('note');
+                  }}
                   placeholder="Explain the decision (at least 10 characters)…"
                 />
               </FormField>
@@ -879,6 +682,7 @@ export function StaffCompanyPanel({
                     setShowRejectForm(false);
                     setRejectReason('');
                     setRejectNote('');
+                    setErrors({});
                   }}
                 >
                   Cancel
@@ -889,135 +693,20 @@ export function StaffCompanyPanel({
         </section>
       )}
 
-      {canOnboard &&
-        onboarding &&
-        !company_.headOffice &&
-        (company_.status === 'DRAFT' || company_.status === 'INFO_REQUESTED') && (
-          <section className="border-border bg-surface grid gap-4 rounded-xl border p-5">
-            <h2 className="text-fg font-semibold">Head office</h2>
-            {!showHqForm ? (
-              <>
-                <p className="text-fg-muted text-sm">
-                  A head office location is needed before this company can be verified.
-                  {onboarding.notes.headOfficeAddress
-                    ? ` The visit notes record: ${onboarding.notes.headOfficeAddress}`
-                    : ' No address was recorded at the visit.'}
-                </p>
-                <div>
-                  <Button onClick={() => setShowHqForm(true)}>Add head office</Button>
-                </div>
-              </>
-            ) : (
-              <form
-                className="grid gap-4"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveHeadOffice();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setShowHqSuggestions(false);
-                    setHqSuggestions([]);
-                  }
-                }}
-              >
-                <div>
-                  <FormField
-                    label="Search address"
-                    hint="Optional. Use suggestions for coordinates, or type a full address and save."
-                  >
-                    <Input
-                      placeholder="Type the office address, e.g. Gulshan-e-Iqbal, Karachi"
-                      value={hqSearch}
-                      onChange={(e) => onHqSearchChange(e.target.value)}
-                      onBlur={() => setTimeout(() => setShowHqSuggestions(false), 150)}
-                      onFocus={() => hqSuggestions.length > 0 && setShowHqSuggestions(true)}
-                    />
-                  </FormField>
-                  {hqSearching && <p className="text-fg-muted mt-1 text-xs">Searching…</p>}
-                  {showHqSuggestions && (
-                    <ul
-                      className="border-border bg-surface relative z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border shadow-lg"
-                      role="listbox"
-                    >
-                      {hqSuggestions.map((r, i) => (
-                        <li key={i}>
-                          <button
-                            type="button"
-                            className="hover:bg-surface-muted w-full px-4 py-2.5 text-left text-sm"
-                            onMouseDown={() => pickHqSuggestion(r)}
-                          >
-                            {r.display}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                {hqLat !== 0 && hqLng !== 0 && (
-                  <p className="text-fg-muted text-xs">
-                    Coordinates: {hqLat.toFixed(6)}, {hqLng.toFixed(6)}
-                  </p>
-                )}
-                <FormField label="Full address" required>
-                  <Input
-                    placeholder="Building name, street, area"
-                    value={hqAddress}
-                    onChange={(e) => setHqAddress(e.target.value)}
-                  />
-                </FormField>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <FormField label="City" required>
-                    <Select
-                      value={hqCity}
-                      onChange={(e) => {
-                        setHqCity(e.target.value);
-                        setHqArea('');
-                      }}
-                      options={cities.map((c) => ({ value: c.code, label: c.label }))}
-                      placeholder="Choose a city"
-                    />
-                  </FormField>
-                  <FormField label="Area">
-                    <Select
-                      value={hqArea}
-                      onChange={(e) => setHqArea(e.target.value)}
-                      options={hqAreaOptions}
-                      placeholder={hqCity ? 'Choose an area' : 'Choose a city first'}
-                      disabled={!hqCity}
-                    />
-                  </FormField>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    type="submit"
-                    loading={pending === 'head-office'}
-                    disabled={hqAddress.trim().length < 5 || !hqCity || hqSearching}
-                  >
-                    Save head office
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setShowHqForm(false);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            )}
-          </section>
-        )}
-
       {showSuspendForm && (
         <div className="border-border bg-surface grid gap-3 rounded-xl border p-5">
           <h2 className="text-fg font-semibold">Suspend company</h2>
-          <FormField label="Reason for suspension (required — shown to the employer, recorded in the audit log)">
+          <FormField
+            label="Reason for suspension (required — shown to the employer, recorded in the audit log)"
+            error={errors.reason}
+          >
             <Textarea
               rows={2}
               value={suspendNote}
-              onChange={(e) => setSuspendNote(e.target.value)}
+              onChange={(e) => {
+                setSuspendNote(e.target.value);
+                clearFieldError('reason');
+              }}
             />
           </FormField>
           <div className="flex gap-2">
@@ -1034,6 +723,7 @@ export function StaffCompanyPanel({
               onClick={() => {
                 setShowSuspendForm(false);
                 setSuspendNote('');
+                setErrors({});
               }}
             >
               Cancel
@@ -1046,15 +736,20 @@ export function StaffCompanyPanel({
         <div className="border-border bg-surface grid gap-3 rounded-xl border p-5">
           <h2 className="text-fg font-semibold">Send back for review</h2>
           <p className="text-fg-muted text-sm">
-            The Branch Admin asked for more information. If you already uploaded the document or
-            edited the details, you can send it back as-is — otherwise say what you changed or sent
-            (at least 10 characters).
+            The Branch Admin asked for more information. If you already edited the details, you can
+            send it back as-is — otherwise say what you changed (at least 10 characters).
           </p>
-          <FormField label="Note for the Branch Admin (optional — required when nothing changed)">
+          <FormField
+            label="Note for the Branch Admin (optional — required when nothing changed)"
+            error={errors.note}
+          >
             <Textarea
               rows={2}
               value={resubmitNote}
-              onChange={(e) => setResubmitNote(e.target.value)}
+              onChange={(e) => {
+                setResubmitNote(e.target.value);
+                clearFieldError('note');
+              }}
             />
           </FormField>
           <div className="flex gap-2">
@@ -1066,6 +761,7 @@ export function StaffCompanyPanel({
               onClick={() => {
                 setShowResubmitForm(false);
                 setResubmitNote('');
+                setErrors({});
               }}
             >
               Cancel
@@ -1235,28 +931,42 @@ export function StaffCompanyPanel({
         </section>
       )}
 
-      {company_.headOffice && (
+      {(company_.headOffice || onboarding?.notes.headOfficeAddress) && (
         <section className="border-border bg-surface grid gap-4 rounded-xl border p-5">
           <h2 className="text-fg font-semibold">Head office</h2>
-          <KeyValue
-            columns={2}
-            items={[
-              { label: 'Address', value: company_.headOffice.addressLine || '—' },
-              {
-                label: 'City',
-                value:
-                  cities.find((city) => city.code === company_.headOffice?.cityCode)?.label ??
-                  company_.headOffice.cityCode,
-              },
-              {
-                label: 'Area',
-                value: company_.headOffice.areaCode
-                  ? (areas.find((area) => area.code === company_.headOffice?.areaCode)?.label ??
-                    company_.headOffice.areaCode)
-                  : '—',
-              },
-            ]}
-          />
+          {/* The verifier's visit-note address is final: it wins over a
+              stored HQ row, which may predate the visit. */}
+          {onboarding?.notes.headOfficeAddress ? (
+            <KeyValue
+              columns={2}
+              items={[
+                {
+                  label: 'Address (from visit notes)',
+                  value: onboarding.notes.headOfficeAddress,
+                },
+              ]}
+            />
+          ) : company_.headOffice ? (
+            <KeyValue
+              columns={2}
+              items={[
+                { label: 'Address', value: company_.headOffice.addressLine || '—' },
+                {
+                  label: 'City',
+                  value:
+                    cities.find((city) => city.code === company_.headOffice?.cityCode)?.label ??
+                    company_.headOffice.cityCode,
+                },
+                {
+                  label: 'Area',
+                  value: company_.headOffice.areaCode
+                    ? (areas.find((area) => area.code === company_.headOffice?.areaCode)?.label ??
+                      company_.headOffice.areaCode)
+                    : '—',
+                },
+              ]}
+            />
+          ) : null}
         </section>
       )}
 
@@ -1281,314 +991,6 @@ export function StaffCompanyPanel({
         )}
       </section>
 
-      {(company_.documents.length > 0 ||
-        canUploadDocs ||
-        company_.requiredDocuments.length > 0) && (
-        <section
-          id="company-documents"
-          className="border-border bg-surface grid gap-4 rounded-xl border p-5"
-        >
-          <h2 className="text-fg font-semibold">Documents</h2>
-          {canUploadDocs && (
-            <p className="text-fg-muted text-sm">
-              {company_.status === 'INFO_REQUESTED'
-                ? 'The Branch Admin asked for more — upload the missing documents here, then send the company back from the header.'
-                : 'Upload the required documents before marking the form verified & signed. PDF, JPG or PNG — the file size and type are checked on upload. Uploading a file of a type that already has one replaces it.'}
-            </p>
-          )}
-          {canUploadDocs && !canUploadCompanyDocuments && (
-            <p className="text-fg-muted text-sm" role="status">
-              Make sure this company has a branch before uploading documents.
-            </p>
-          )}
-          {canUploadDocs ? (
-            <div className="grid gap-3">
-              {company_.requiredDocuments.map((code) => {
-                const current = company_.documents.find((d) => d.typeCode === code);
-                return (
-                  <div key={code} className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="grid gap-0.5">
-                      <p className="text-fg text-sm font-medium">{code.replace(/_/g, ' ')}</p>
-                      {current ? (
-                        <p className="text-fg-muted text-xs">{current.fileName}</p>
-                      ) : (
-                        <p className="text-fg-muted text-xs">Not uploaded yet</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {current?.reviewStatus === 'ACCEPTED' && (
-                        <Badge tone="success">Accepted</Badge>
-                      )}
-                      {current?.reviewStatus === 'REJECTED' && (
-                        <Badge tone="danger">Rejected</Badge>
-                      )}
-                      {current?.reviewStatus === 'PENDING' && <Badge tone="neutral">Pending</Badge>}
-                      {current && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void getDocUrl(current.id)}
-                          rightIcon={<ExternalLink className="size-3.5" />}
-                        >
-                          View
-                        </Button>
-                      )}
-                      {current && canReview && current.reviewStatus !== 'ACCEPTED' && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={pending === `doc-${current.id}`}
-                          onClick={() => void reviewDoc(current.id, 'ACCEPTED')}
-                        >
-                          Accept
-                        </Button>
-                      )}
-                      {current && canReview && current.reviewStatus !== 'REJECTED' && (
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => {
-                            setDocRejectId(current.id);
-                            setDocRejectNote('');
-                          }}
-                        >
-                          Reject
-                        </Button>
-                      )}
-                      {uploadingDoc === code ? (
-                        <span className="text-fg-muted text-sm">Uploading…</span>
-                      ) : (
-                        <input
-                          type="file"
-                          id={`company-doc-upload-${code}`}
-                          name={`company-doc-upload-${code}`}
-                          accept="application/pdf,image/jpeg,image/png"
-                          disabled={uploadingDoc !== null || !canUploadCompanyDocuments}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            if (file) void uploadDocument(code, file);
-                          }}
-                          className="text-fg-muted text-sm"
-                        />
-                      )}
-                    </div>
-                    {current && docRejectId === current.id && (
-                      <div className="grid w-full gap-2">
-                        <FormField label="Why is this document not accepted?" required>
-                          <Textarea
-                            rows={2}
-                            value={docRejectNote}
-                            onChange={(e) => setDocRejectNote(e.target.value)}
-                            placeholder="Say what is wrong, so the company can fix it…"
-                          />
-                        </FormField>
-                        <div className="flex gap-2">
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            loading={pending === `doc-${current.id}`}
-                            disabled={docRejectNote.trim().length < 5}
-                            onClick={() =>
-                              void reviewDoc(current.id, 'REJECTED', docRejectNote.trim())
-                            }
-                          >
-                            Send rejection
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setDocRejectId(null);
-                              setDocRejectNote('');
-                            }}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {company_.requiredDocuments.length === 0 && (
-                <p className="text-fg-muted text-sm">
-                  No documents required for this business type yet.
-                </p>
-              )}
-              {company_.documents
-                .filter((d) => !company_.requiredDocuments.includes(d.typeCode))
-                .map((doc) => (
-                  <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="grid gap-0.5">
-                      <p className="text-fg text-sm font-medium">
-                        {doc.typeCode.replace(/_/g, ' ')}
-                      </p>
-                      <p className="text-fg-muted text-xs">{doc.fileName}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {doc.reviewStatus === 'ACCEPTED' && <Badge tone="success">Accepted</Badge>}
-                      {doc.reviewStatus === 'REJECTED' && <Badge tone="danger">Rejected</Badge>}
-                      {doc.reviewStatus === 'PENDING' && <Badge tone="neutral">Pending</Badge>}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void getDocUrl(doc.id)}
-                        rightIcon={<ExternalLink className="size-3.5" />}
-                      >
-                        View
-                      </Button>
-                      {canReview && doc.reviewStatus !== 'ACCEPTED' && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={pending === `doc-${doc.id}`}
-                          onClick={() => void reviewDoc(doc.id, 'ACCEPTED')}
-                        >
-                          Accept
-                        </Button>
-                      )}
-                      {canReview && doc.reviewStatus !== 'REJECTED' && (
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => {
-                            setDocRejectId(doc.id);
-                            setDocRejectNote('');
-                          }}
-                        >
-                          Reject
-                        </Button>
-                      )}
-                    </div>
-                    {docRejectId === doc.id && (
-                      <div className="grid w-full gap-2">
-                        <FormField label="Why is this document not accepted?" required>
-                          <Textarea
-                            rows={2}
-                            value={docRejectNote}
-                            onChange={(e) => setDocRejectNote(e.target.value)}
-                            placeholder="Say what is wrong, so the company can fix it…"
-                          />
-                        </FormField>
-                        <div className="flex gap-2">
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            loading={pending === `doc-${doc.id}`}
-                            disabled={docRejectNote.trim().length < 5}
-                            onClick={() => void reviewDoc(doc.id, 'REJECTED', docRejectNote.trim())}
-                          >
-                            Send rejection
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setDocRejectId(null);
-                              setDocRejectNote('');
-                            }}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-            </div>
-          ) : (
-            <div className="grid gap-3">
-              {company_.requiredDocuments
-                .filter((code) => !company_.documents.some((d) => d.typeCode === code))
-                .map((code) => (
-                  <div key={code} className="flex items-center justify-between gap-3">
-                    <div className="grid gap-0.5">
-                      <p className="text-fg text-sm font-medium">{code.replace(/_/g, ' ')}</p>
-                      <p className="text-fg-muted text-xs">Not uploaded yet</p>
-                    </div>
-                  </div>
-                ))}
-              {company_.documents.map((doc) => (
-                <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="grid gap-0.5">
-                    <p className="text-fg text-sm font-medium">{doc.typeCode.replace(/_/g, ' ')}</p>
-                    <p className="text-fg-muted text-xs">{doc.fileName}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {doc.reviewStatus === 'ACCEPTED' && <Badge tone="success">Accepted</Badge>}
-                    {doc.reviewStatus === 'REJECTED' && <Badge tone="danger">Rejected</Badge>}
-                    {doc.reviewStatus === 'PENDING' && <Badge tone="neutral">Pending</Badge>}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void getDocUrl(doc.id)}
-                      rightIcon={<ExternalLink className="size-3.5" />}
-                    >
-                      View
-                    </Button>
-                    {canReview && doc.reviewStatus !== 'ACCEPTED' && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={pending === `doc-${doc.id}`}
-                        onClick={() => void reviewDoc(doc.id, 'ACCEPTED')}
-                      >
-                        Accept
-                      </Button>
-                    )}
-                    {canReview && doc.reviewStatus !== 'REJECTED' && (
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => {
-                          setDocRejectId(doc.id);
-                          setDocRejectNote('');
-                        }}
-                      >
-                        Reject
-                      </Button>
-                    )}
-                  </div>
-                  {docRejectId === doc.id && (
-                    <div className="grid w-full gap-2">
-                      <FormField label="Why is this document not accepted?" required>
-                        <Textarea
-                          rows={2}
-                          value={docRejectNote}
-                          onChange={(e) => setDocRejectNote(e.target.value)}
-                          placeholder="Say what is wrong, so the company can fix it…"
-                        />
-                      </FormField>
-                      <div className="flex gap-2">
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          loading={pending === `doc-${doc.id}`}
-                          disabled={docRejectNote.trim().length < 5}
-                          onClick={() => void reviewDoc(doc.id, 'REJECTED', docRejectNote.trim())}
-                        >
-                          Send rejection
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setDocRejectId(null);
-                            setDocRejectNote('');
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
       {onboarding && printReady
         ? createPortal(
             <CompanyRegistrationFormPrint

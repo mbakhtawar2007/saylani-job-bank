@@ -4,9 +4,11 @@ import { Send } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Button, Select, Textarea, type SelectOption } from '@/components/atoms';
 import { FormField, toast } from '@/components/molecules';
-import { apiFetch, friendlyApiError } from '@/lib/api/client';
+import { apiFetch, ApiClientError, friendlyApiError } from '@/lib/api/client';
 import { formatDate } from '@/lib/format/date';
 import type { JobApplicantReferralView } from '@/domains/job';
+import { fieldControlId } from '../FormErrorSummary';
+import { toFieldErrors, type FieldErrors } from '../applicants/form';
 
 interface Props {
   jobId: string;
@@ -25,6 +27,7 @@ export function ReferJobToApplicantPanel({ jobId, targets, initialReferrals }: P
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [alert, setAlert] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [success, setSuccess] = useState<string | null>(null);
   const [referrals, setReferrals] = useState<JobApplicantReferralView[]>(initialReferrals);
 
@@ -35,6 +38,7 @@ export function ReferJobToApplicantPanel({ jobId, targets, initialReferrals }: P
       return;
     }
     setAlert(null);
+    setErrors({});
     setSuccess(null);
     setLoading(true);
     try {
@@ -54,7 +58,11 @@ export function ReferJobToApplicantPanel({ jobId, targets, initialReferrals }: P
       setSuccess(message);
       toast.success(message);
     } catch (error) {
-      setAlert(friendlyApiError(error));
+      if (error instanceof ApiClientError && error.issues.length) {
+        setErrors(toFieldErrors(error.issues));
+      } else {
+        setAlert(friendlyApiError(error));
+      }
     } finally {
       setLoading(false);
     }
@@ -98,6 +106,8 @@ export function ReferJobToApplicantPanel({ jobId, targets, initialReferrals }: P
             label="Applicant"
             required
             hint="Verified and unverified applicants are listed for now"
+            id={fieldControlId('referJob.applicantId')}
+            error={errors.applicantId}
           >
             <Select
               value={applicantId}
@@ -106,7 +116,12 @@ export function ReferJobToApplicantPanel({ jobId, targets, initialReferrals }: P
               options={targets.filter((t) => !referrals.some((r) => r.applicantId === t.value))}
             />
           </FormField>
-          <FormField label="Note for the applicant" hint="Optional — shown to the applicant">
+          <FormField
+            label="Note for the applicant"
+            hint="Optional — shown to the applicant"
+            id={fieldControlId('referJob.note')}
+            error={errors.note}
+          >
             <Textarea
               value={note}
               onChange={(event) => setNote(event.target.value)}

@@ -73,6 +73,35 @@ describe('RefuseOfferButton', () => {
     expect(lastBody()).toMatchObject({ reasonCode: 'OTHER', note: 'Too far' });
   });
 
+  it('shows server field errors under Reason and Note instead of only a toast', async () => {
+    await open();
+    fetchMock.mockResolvedValueOnce(
+      json(422, {
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: 'Some fields are invalid',
+          issues: [
+            { path: 'reasonCode', message: 'This reason is no longer available.' },
+            { path: 'note', message: 'Note must be 500 characters or fewer.' },
+          ],
+          correlation_id: 'test',
+        },
+      }),
+    );
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: /Reason/ }),
+      'SALARY_TOO_LOW',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Refuse Offer' }));
+
+    await waitFor(() =>
+      expect(screen.getByText('This reason is no longer available.')).toBeInTheDocument(),
+    );
+    expect(screen.getByText('Note must be 500 characters or fewer.')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+  });
+
   it('offers a retry when the reason list fails to load', async () => {
     render(<RefuseOfferButton applicationId="app-1" />);
     fetchMock.mockRejectedValueOnce(new Error('offline'));

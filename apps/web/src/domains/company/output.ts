@@ -3,7 +3,6 @@ import {
   COMPANY_LOCATION_KINDS,
   COMPANY_SIZE_BANDS,
   COMPANY_STATUSES,
-  DOCUMENT_REVIEW_STATUSES,
   LEGAL_STRUCTURES,
   VERIFICATION_STATES,
 } from '@jobbank/shared';
@@ -38,17 +37,6 @@ export const companyLocationViewSchema = z.object({
   cityCode: z.string(),
   areaCode: z.string().nullable(),
   location: geoPointSchema,
-});
-
-export const companyDocumentViewSchema = z.object({
-  id: z.string(),
-  typeCode: z.string(),
-  fileName: z.string(),
-  contentType: z.string(),
-  sizeBytes: z.number(),
-  reviewStatus: z.enum(DOCUMENT_REVIEW_STATUSES),
-  reviewNote: z.string().nullable(),
-  uploadedAt: z.string().nullable(),
 });
 
 export const verificationSummarySchema = z.object({
@@ -94,9 +82,6 @@ export const companyViewSchema = z.object({
   ),
   headOffice: companyLocationViewSchema.nullable(),
   sites: z.array(companyLocationViewSchema),
-  documents: z.array(companyDocumentViewSchema),
-  requiredDocuments: z.array(z.string()),
-  optionalDocuments: z.array(z.string()),
   missing: z.array(z.string()),
   verification: verificationSummarySchema.nullable(),
   editable: z.object({

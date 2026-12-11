@@ -1,21 +1,6 @@
 /** Company registration, verification & management (M7). */
 import './events';
 
-export {
-  confirmMyCompanyDocument,
-  confirmStaffCompanyDocument,
-  downloadMyCompanyDocument,
-  downloadStaffCompanyDocument,
-  myCompanyDocumentLink,
-  presignMyCompanyDocument,
-  presignStaffCompanyDocument,
-  removeMyCompanyDocument,
-  staffCompanyDocumentLink,
-  uploadMyCompanyDocument,
-  uploadStaffCompanyDocument,
-  type DocumentLink,
-  type PresignedCompanyDocument,
-} from './documents';
 export { companyMachine, READY, type CompanyMachineContext } from './machine';
 export {
   companyOnboardingSchema,
@@ -39,13 +24,11 @@ export {
 } from './profile';
 export type {
   CompanyContactView,
-  CompanyDocumentType,
-  CompanyDocumentView,
   CompanyLocationView,
   CompanyView,
   VerificationSummary,
 } from './repository';
-export { companyDocumentTypes, requireOwnCompany } from './repository';
+export { requireOwnCompany } from './repository';
 export {
   companyEditability,
   conflictReason,
@@ -65,7 +48,6 @@ export {
   markCompanyRegistrationVerifiedSigned,
   reinstateCompany,
   resubmitOnboardedCompany,
-  setOnboardedCompanyHeadOffice,
   staffOnboardCompany,
   suspendCompany,
   transferCompany,
@@ -83,7 +65,6 @@ export {
   rejectCompany,
   releaseCompany,
   requestInfo,
-  reviewDocument,
   verifyCompany,
   type QueueItem,
 } from './verifier';

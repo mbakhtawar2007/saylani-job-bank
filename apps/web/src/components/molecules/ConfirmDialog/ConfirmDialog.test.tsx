@@ -73,6 +73,30 @@ describe('ConfirmDialog', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
   });
 
+  it('caps the reason at 500 characters', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmDialog
+        title="Delete account?"
+        tone="danger"
+        confirmLabel="Delete account"
+        requireReason={{ label: 'Reason', minLength: 5 }}
+        onConfirm={onConfirm}
+        trigger={<Button>Open</Button>}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    const reason = screen.getByLabelText(/Reason/);
+    await userEvent.type(reason, 'x'.repeat(600));
+    expect(reason).toHaveValue('x'.repeat(500));
+    expect(screen.getByText('500 / 500')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete account' }));
+    expect(onConfirm).toHaveBeenCalledWith('x'.repeat(500));
+    // Typing 600 chars one keystroke at a time is slow under parallel load;
+    // the native maxLength cap is what this test proves, not typing speed.
+  }, 20000);
+
   it('stays open and shows the error when onConfirm fails', async () => {
     render(
       <ConfirmDialog

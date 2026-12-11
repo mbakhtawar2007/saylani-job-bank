@@ -400,6 +400,13 @@
       "when": 1796135578079,
       "tag": "0056_applicant_preference_shift_hours",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796827005728,
+      "tag": "0057_remove_company_documents",
+      "breakpoints": true
     }
   ]
 }

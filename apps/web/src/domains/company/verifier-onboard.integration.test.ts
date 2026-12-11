@@ -4,11 +4,6 @@ import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { POST as acceptInvite } from '@/app/api/v1/auth/invitations/accept/route';
 import { POST as claim } from '@/app/api/v1/companies/[id]/claim/route';
-import { PUT as uploadCompanyDoc } from '@/app/api/v1/companies/[id]/documents/[docId]/upload/route';
-import { POST as confirmCompanyDoc } from '@/app/api/v1/companies/[id]/documents/[docId]/confirm/route';
-import { POST as presignCompanyDoc } from '@/app/api/v1/companies/[id]/documents/route';
-import { PATCH as reviewCompanyDoc } from '@/app/api/v1/companies/[id]/documents/[docId]/review/route';
-import { POST as setCompanyHeadOffice } from '@/app/api/v1/companies/[id]/head-office/route';
 import { POST as requestCompanyInfo } from '@/app/api/v1/companies/[id]/request-info/route';
 import { POST as markVerifiedSigned } from '@/app/api/v1/companies/[id]/registration-form/verified-signed/route';
 import { GET as getCompany, PATCH as correctCompany } from '@/app/api/v1/companies/[id]/route';
@@ -20,7 +15,6 @@ import { resetMemoryRateLimits } from '@/domains/shared/rate-limit';
 import { db } from '@/lib/db';
 import { mailOutbox } from '@/lib/mail/mailer';
 import {
-  BASE,
   call,
   enrollTwoFactor,
   Jar,
@@ -100,47 +94,6 @@ beforeAll(async () => {
 });
 beforeEach(() => resetMemoryRateLimits());
 
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-
-/** Presign → PUT → confirm, mirroring the applicant document upload helper. */
-async function uploadCompanyDocument(
-  companyId: string,
-  jar: Jar,
-  typeCode = 'AUTHORISED_PERSON_CNIC_FRONT',
-) {
-  const presigned = await call(presignCompanyDoc, `/api/v1/companies/${companyId}/documents`, {
-    method: 'POST',
-    params: { id: companyId },
-    body: {
-      typeCode,
-      fileName: `${typeCode}.png`,
-      contentType: 'image/png',
-      sizeBytes: PNG.byteLength,
-    },
-    jar,
-  });
-  expect(presigned.status, JSON.stringify(presigned.body)).toBe(201);
-  const { documentId } = presigned.body.data;
-  // Same-origin upload: the bytes go to the app's upload route, which stores
-  // them — the browser (and this test) never talks to storage directly.
-  const stored = await uploadCompanyDoc(
-    new Request(`${BASE}/api/v1/companies/${companyId}/documents/${documentId}/upload`, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/png', cookie: jar.header() },
-      body: PNG,
-    }),
-    { params: Promise.resolve({ id: companyId, docId: documentId }) },
-  );
-  expect(stored.status).toBe(200);
-  const confirmed = await call(
-    confirmCompanyDoc,
-    `/api/v1/companies/${companyId}/documents/${documentId}/confirm`,
-    { method: 'POST', jar, params: { id: companyId, docId: documentId } },
-  );
-  expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
-  return documentId;
-}
-
 /** Full field-visit form: company details, contact person, outreach, notes. */
 const onboardBody = (overrides: Record<string, unknown> = {}) => ({
   branchId: khi,
@@ -167,13 +120,9 @@ async function onboardedCompany(overrides: Record<string, unknown> = {}) {
   });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   const company = res.body.data as { id: string; status: string };
-  // N15: marking the form verified & signed requires at least one required
-  // document. Upload the authorised person's CNIC front first; the rule
-  // itself is unchanged. M9: the onboarder cannot upload their own
-  // company's documents (409 SELF_ATTESTATION) — a colleague in the
-  // branch uploads them, same as markVerifiedSigned below.
-  const documentId = await uploadCompanyDocument(company.id, colleagueJar);
-  return { ...company, documentId };
+  // Company documents were removed entirely (2026-12-09): no upload is
+  // needed before the form is marked verified & signed.
+  return company;
 }
 
 describe('verifier creates companies', () => {
@@ -192,6 +141,8 @@ describe('verifier creates companies', () => {
   });
 
   it('marks it verified & signed and it reaches the queue as SUBMITTED', async () => {
+    // No document is needed any more: the N15 "at least one required
+    // document" floor was removed with company documents (2026-12-09).
     const company = await onboardedCompany();
     // M9: the onboarder cannot mark their own paper form — a colleague in
     // the branch records it.
@@ -245,37 +196,28 @@ describe('verifier creates companies', () => {
     expect(res.body.data.status).toBe('VERIFIED');
     expect(res.body.data.registrationVerifiedSignedAt).not.toBeNull();
     expect(res.body.data.registrationVerifiedSignedBy).not.toBeNull();
+    // Verify works for a field-visit DRAFT with no documents and no head
+    // office row: the view carries no document fields at all, and the
+    // company had a main contact + branch — the only Verify requirements
+    // left. The head-office address rides on the onboard response, not
+    // the verify response (a plain CompanyView has no onboarding field).
+    expect(res.body.data.documents).toBeUndefined();
+    expect(res.body.data.requiredDocuments).toBeUndefined();
+    expect(res.body.data.headOffice).toBeNull();
+    expect(onboarded.body.data.onboarding.notes.headOfficeAddress).toBe(
+      'Plot 12, SITE Area, Karachi',
+    );
   });
 
   it('returns an info-requested company to the Branch Admin for final signed approval', async () => {
     const company = await onboardedCompany();
-    const backDocumentId = await uploadCompanyDocument(
-      company.id,
-      colleagueJar,
-      'AUTHORISED_PERSON_CNIC_BACK',
-    );
-    const headOffice = await call(
-      setCompanyHeadOffice,
-      `/api/v1/companies/${company.id}/head-office`,
-      {
-        method: 'POST',
-        body: {
-          location: { lat: 24.8607, lng: 67.0011 },
-          addressLine: 'Plot 12, SITE Area, Karachi',
-          cityCode: 'KARACHI',
-        },
-        jar: colleagueJar,
-        params: { id: company.id },
-      },
-    );
-    expect(headOffice.status, JSON.stringify(headOffice.body)).toBe(200);
 
     const requested = await call(
       requestCompanyInfo,
       `/api/v1/companies/${company.id}/request-info`,
       {
         method: 'POST',
-        body: { note: 'Please confirm the head office address and required documents.' },
+        body: { note: 'Please confirm the company details.' },
         jar: colleagueJar,
         params: { id: company.id },
         headers: { 'Idempotency-Key': key() },
@@ -314,21 +256,6 @@ describe('verifier creates companies', () => {
     expect((branchAdminQueue.body.data.items as { id: string }[]).map((item) => item.id)).toContain(
       company.id,
     );
-
-    for (const documentId of [company.documentId, backDocumentId]) {
-      const accepted = await call(
-        reviewCompanyDoc,
-        `/api/v1/companies/${company.id}/documents/${documentId}/review`,
-        {
-          method: 'PATCH',
-          body: { decision: 'ACCEPTED', note: null },
-          jar: colleagueJar,
-          params: { id: company.id, docId: documentId },
-          headers: { 'Idempotency-Key': key() },
-        },
-      );
-      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
-    }
 
     const approved = await call(verify, `/api/v1/companies/${company.id}/verify`, {
       method: 'POST',

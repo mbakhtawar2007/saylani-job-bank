@@ -7,9 +7,11 @@ import { useState, type FormEvent } from 'react';
 import { Badge, Button, Input, Select } from '@/components/atoms';
 import { ConfirmDialog, FormField, KeyValue, toast } from '@/components/molecules';
 import type { StaffDetail } from '@/domains/user';
-import { apiFetch, friendlyApiError } from '@/lib/api/client';
+import { apiFetch, ApiClientError, friendlyApiError } from '@/lib/api/client';
 import { formatDateTime } from '@/lib/format/date';
 import type { BranchOption } from './InviteStaffDialog';
+import { fieldControlId } from '../FormErrorSummary';
+import { toFieldErrors, type FieldErrors } from '../applicants/form';
 
 const message = (err: unknown) => friendlyApiError(err);
 
@@ -34,11 +36,13 @@ export function StaffDetailView({
   const router = useRouter();
   const [profile, setProfile] = useState({ name: staff.name, title: staff.title ?? '' });
   const [savingProfile, setSavingProfile] = useState(false);
+  const [profileErrors, setProfileErrors] = useState<FieldErrors>({});
   const [newRole, setNewRole] = useState<{ role: Role | ''; branchId: string }>({
     role: '',
     branchId: '',
   });
   const [addingRole, setAddingRole] = useState(false);
+  const [roleErrors, setRoleErrors] = useState<FieldErrors>({});
   /** Set when a resent invitation's email could not be sent: the admin
    * copies this link to the person by hand instead. */
   const [resentLink, setResentLink] = useState<string | null>(null);
@@ -50,6 +54,7 @@ export function StaffDetailView({
 
   const saveProfile = async (event: FormEvent) => {
     event.preventDefault();
+    setProfileErrors({});
     setSavingProfile(true);
     try {
       await apiFetch(`/api/v1/users/${staff.id}`, {
@@ -59,7 +64,11 @@ export function StaffDetailView({
       toast.success('Profile saved');
       refresh();
     } catch (err) {
-      toast.error(message(err));
+      if (err instanceof ApiClientError && err.issues.length) {
+        setProfileErrors(toFieldErrors(err.issues));
+      } else {
+        toast.error(message(err));
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -68,6 +77,7 @@ export function StaffDetailView({
   const addRole = async (event: FormEvent) => {
     event.preventDefault();
     if (!newRole.role) return;
+    setRoleErrors({});
     setAddingRole(true);
     try {
       await apiFetch(`/api/v1/users/${staff.id}/roles`, {
@@ -78,7 +88,11 @@ export function StaffDetailView({
       setNewRole({ role: '', branchId: '' });
       refresh();
     } catch (err) {
-      toast.error(message(err));
+      if (err instanceof ApiClientError && err.issues.length) {
+        setRoleErrors(toFieldErrors(err.issues));
+      } else {
+        toast.error(message(err));
+      }
     } finally {
       setAddingRole(false);
     }
@@ -338,7 +352,7 @@ export function StaffDetailView({
             className="border-border grid gap-3 border-t pt-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
             onSubmit={addRole}
           >
-            <FormField label="Add role">
+            <FormField label="Add role" id={fieldControlId('role')} error={roleErrors.role}>
               <Select
                 value={newRole.role}
                 placeholder="Choose a role"
@@ -350,7 +364,7 @@ export function StaffDetailView({
               />
             </FormField>
             {roleNeedsBranch ? (
-              <FormField label="Branch">
+              <FormField label="Branch" id={fieldControlId('branchId')} error={roleErrors.branchId}>
                 <Select
                   value={newRole.branchId}
                   placeholder="Choose a branch"
@@ -376,13 +390,18 @@ export function StaffDetailView({
       {manage && (
         <Card title="Profile">
           <form className="grid gap-4 sm:grid-cols-2" onSubmit={saveProfile}>
-            <FormField label="Full name" required>
+            <FormField
+              label="Full name"
+              required
+              id={fieldControlId('name')}
+              error={profileErrors.name}
+            >
               <Input
                 value={profile.name}
                 onChange={(e) => setProfile((p) => ({ ...p, name: e.target.value }))}
               />
             </FormField>
-            <FormField label="Job title">
+            <FormField label="Job title" id={fieldControlId('title')} error={profileErrors.title}>
               <Input
                 value={profile.title}
                 onChange={(e) => setProfile((p) => ({ ...p, title: e.target.value }))}

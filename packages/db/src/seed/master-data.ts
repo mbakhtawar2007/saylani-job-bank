@@ -1,12 +1,7 @@
-import {
-  DEFAULT_COMPANY_DOCUMENT_REQUIREMENTS,
-  MASTER_DATA_PARENT,
-  type LegalStructure,
-  type MasterDataType,
-} from '@jobbank/shared';
+import { MASTER_DATA_PARENT, type MasterDataType } from '@jobbank/shared';
 import { and, eq } from 'drizzle-orm';
 import type { Database } from '../client';
-import { companyDocumentRequirements, holidays, masterData } from '../schema';
+import { holidays, masterData } from '../schema';
 import type { SeedStep } from '../scripts/seed';
 
 /**
@@ -518,16 +513,6 @@ export const MASTER_DATA_SEED: Record<MasterDataType, SeedItem[]> = {
   DESIGNATION: [],
 };
 
-/** Required company documents per legal structure (M7); insert-only like the lists above. */
-export const COMPANY_DOCUMENT_REQUIREMENT_SEED = Object.entries(
-  DEFAULT_COMPANY_DOCUMENT_REQUIREMENTS,
-).flatMap(([legalStructure, codes]) =>
-  codes.map((documentTypeCode) => ({
-    legalStructure: legalStructure as LegalStructure,
-    documentTypeCode,
-  })),
-);
-
 /**
  * Gregorian-date federal holidays only. Islamic holidays (Eid ul Fitr, Eid ul Adha, Ashura,
  * 12 Rabi ul Awal) depend on the moon sighting: add them in Master data → Holidays once the
@@ -548,7 +533,7 @@ export const HOLIDAY_SEED = [2026, 2027].flatMap((year) =>
 );
 
 export const masterDataSeed: SeedStep = {
-  name: 'master data, holidays & company document requirements',
+  name: 'master data & holidays',
   async run(db: Database) {
     await db.transaction(async (tx) => {
       // Parents first (categories before skills, cities before areas).
@@ -590,10 +575,6 @@ export const masterDataSeed: SeedStep = {
         }
       }
       await tx.insert(holidays).values(HOLIDAY_SEED).onConflictDoNothing({ target: holidays.date });
-      await tx
-        .insert(companyDocumentRequirements)
-        .values(COMPANY_DOCUMENT_REQUIREMENT_SEED)
-        .onConflictDoNothing();
     });
   },
 };

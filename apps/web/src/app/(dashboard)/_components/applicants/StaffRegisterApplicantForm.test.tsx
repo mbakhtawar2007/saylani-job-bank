@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiClientModule from '@/lib/api/client';
@@ -458,6 +458,39 @@ describe('StaffRegisterApplicantForm token mode', () => {
 
     await user.click(screen.getByRole('button', { name: 'Review registration' }));
     expect(screen.getByText('No photo — continued without one')).toBeInTheDocument();
+  });
+
+  it('shows language errors inline under the Proficiency field', async () => {
+    const user = userEvent.setup();
+    render(<StaffRegisterApplicantForm {...tokenOptions} token={issuedToken} />);
+
+    await user.click(screen.getByRole('button', { name: 'Continue without a photo' }));
+    await user.type(screen.getByLabelText(/Father's or husband's name/), 'Imran Raza');
+    fireEvent.change(screen.getByLabelText(/Date of birth/), {
+      target: { value: '12/04/1998' },
+    });
+    await user.click(screen.getByRole('radio', { name: 'Gender Male' }));
+    await user.selectOptions(screen.getByLabelText(/City/), 'KARACHI');
+
+    // The skill row's search input must carry the field id through
+    // FieldContext (SearchableSelect takes no id prop itself).
+    await user.click(screen.getByRole('button', { name: 'Add skill' }));
+    expect(document.getElementById('field-skills-items-0-skillCode')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Add language' }));
+    await user.click(screen.getByRole('button', { name: 'Review registration' }));
+
+    // The empty language row fails client validation; the error must render
+    // under the Proficiency field inside the Languages section, not only in
+    // the summary at the top of the form.
+    const languagesSection = document.getElementById('section-languages');
+    expect(languagesSection).not.toBeNull();
+    expect(
+      within(languagesSection as HTMLElement).getByText(
+        /must be one of: BASIC, CONVERSATIONAL, FLUENT, NATIVE/,
+      ),
+    ).toBeInTheDocument();
+    expect(document.getElementById('field-languages-items-0-proficiency')).not.toBeNull();
   });
 
   it('shows each area once for the selected city (no duplicate Defence (DHA))', async () => {

@@ -4,10 +4,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import { BarChart3, Check, Eye, RefreshCw, UserPlus, Users, X } from 'lucide-react';
 import type { JobMatchView, MatchesPage, MatchReviewStatus } from '@/domains/matching';
-import { apiFetch, friendlyApiError } from '@/lib/api/client';
+import { ApiClientError, apiFetch, friendlyApiError } from '@/lib/api/client';
 import { formatDate } from '@/lib/format/date';
-import { Badge, Button, Label, Select, StatusPill, Textarea } from '@/components/atoms';
-import { EmptyState, Modal, toast } from '@/components/molecules';
+import { Badge, Button, Select, StatusPill, Textarea } from '@/components/atoms';
+import { EmptyState, FormField, Modal, toast } from '@/components/molecules';
+import { toFieldErrors, type FieldErrors } from '@/app/(dashboard)/_components/applicants/form';
 import { DataTable } from '@/components/organisms';
 
 export interface ReasonOption {
@@ -88,6 +89,7 @@ export function MatchesShortlist({
   const [rejectReason, setRejectReason] = useState('');
   const [rejectNote, setRejectNote] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
+  const [rejectErrors, setRejectErrors] = useState<FieldErrors>({});
 
   const { run } = matches;
   const failedRun = matches.failedRun ?? (run?.status === 'FAILED' ? run : null);
@@ -180,11 +182,20 @@ export function MatchesShortlist({
       setRejectReason('');
       setRejectNote('');
       setModalError(null);
+      setRejectErrors({});
       router.refresh();
     } catch (e) {
-      const message = friendlyApiError(e);
-      setModalError(message);
-      toast.error(message);
+      // A reject 422 carries per-field issues — show them under the fields
+      // instead of duplicating the banner + toast. Anything else keeps the
+      // banner + toast as before.
+      if (reviewStatus === 'REJECTED' && e instanceof ApiClientError && e.issues.length > 0) {
+        setRejectErrors(toFieldErrors(e.issues));
+        setModalError(null);
+      } else {
+        const message = friendlyApiError(e);
+        setModalError(message);
+        toast.error(message);
+      }
     } finally {
       setActingId(null);
     }
@@ -197,8 +208,11 @@ export function MatchesShortlist({
       setModalError('Choose a rejection reason');
       return;
     }
-    if (chosen.requiresNote && rejectNote.trim().length < 5) {
-      setModalError('This reason needs a short note (at least 5 characters)');
+    // The server requires a ≥5-char note for EVERY rejection (decisionBody),
+    // not just when the reason flags requiresNote — enforce it here so a
+    // no-note reason stops 422ing on `note`.
+    if (rejectNote.trim().length < 5) {
+      setModalError('Add a short note (at least 5 characters) — every rejection needs one.');
       return;
     }
     void decide(rejecting.applicantId, 'REJECTED', {
@@ -481,6 +495,7 @@ export function MatchesShortlist({
                           setRejectReason('');
                           setRejectNote('');
                           setModalError(null);
+                          setRejectErrors({});
                           setRejecting({
                             applicantId: r.applicantId,
                             name: r.fullName ?? shortId(r.applicantId),
@@ -574,13 +589,16 @@ export function MatchesShortlist({
         )}
       </Modal>
 
-      {/* Reject dialog — reason is mandatory (master data), note when required. */}
+      {/* Reject dialog — reason and note are mandatory (master data); the
+          server requires a note for every rejection, not just when the
+          reason flags requiresNote. */}
       <Modal
         open={rejecting !== null}
         onOpenChange={(open) => {
           if (!open) {
             setRejecting(null);
             setModalError(null);
+            setRejectErrors({});
           }
         }}
         title="Reject applicant"
@@ -592,8 +610,7 @@ export function MatchesShortlist({
             The applicant is notified in-app and by email. Choose an honest reason — it feeds back
             into match quality.
           </p>
-          <div className="grid gap-1.5">
-            <Label htmlFor="reject-reason">Reason</Label>
+          <FormField label="Reason" id="reject-reason" error={rejectErrors.reasonCode} required>
             <Select
               id="reject-reason"
               placeholder="Choose a reason…"
@@ -601,17 +618,12 @@ export function MatchesShortlist({
               onChange={(e) => {
                 setRejectReason(e.target.value);
                 setModalError(null);
+                setRejectErrors({});
               }}
               options={reasons.map((r) => ({ value: r.code, label: r.label }))}
             />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="reject-note">
-              Note
-              {reasons.find((r) => r.code === rejectReason)?.requiresNote
-                ? ' (required)'
-                : ' (optional)'}
-            </Label>
+          </FormField>
+          <FormField label="Note (required)" id="reject-note" error={rejectErrors.note} required>
             <Textarea
               id="reject-note"
               rows={3}
@@ -621,9 +633,10 @@ export function MatchesShortlist({
               onChange={(e) => {
                 setRejectNote(e.target.value);
                 setModalError(null);
+                setRejectErrors({});
               }}
             />
-          </div>
+          </FormField>
           {modalError && (
             <p className="text-danger text-sm" role="alert">
               {modalError}
@@ -636,6 +649,7 @@ export function MatchesShortlist({
               onClick={() => {
                 setRejecting(null);
                 setModalError(null);
+                setRejectErrors({});
               }}
             >
               Cancel

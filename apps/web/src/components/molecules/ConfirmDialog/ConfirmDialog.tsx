@@ -107,6 +107,8 @@ export function ConfirmDialog({
                 value={reason}
                 placeholder={requireReason.placeholder}
                 onChange={(event) => setReason(event.target.value)}
+                maxLength={500}
+                showCount
               />
             </FormField>
           )}

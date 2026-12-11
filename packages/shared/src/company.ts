@@ -1,19 +1,20 @@
 import { z } from 'zod';
 import { pakistanPointSchema } from './applicant';
 import { passwordSchema, sixDigitCodeSchema } from './auth';
-import { DOCUMENT_MIME_TYPES, masterDataCodeSchema } from './master-data';
+import { masterDataCodeSchema } from './master-data';
 import { pkPhoneSchema } from './phone';
 
 /**
  * Company & verification contracts (M7), shared by the API and the UI.
  * Owner decisions (2026-10-02, all recommended defaults): employers sign up with email +
  * password after confirming a 6-digit code; one company per employer account
- * (2026-11-17: an employer creates and runs one company at a time); documents
- * required per legal structure; NTN required and unique among non-rejected companies; the
- * nearest branch to the head office is suggested; claim-based verifier queue with automatic
- * conflict-of-interest checks; SLA = 2 working days, paused while waiting for the employer;
- * rejected companies may correct and submit again; legal details lock once verified;
- * Branch Admin suspends/reinstates; only verifiers and Super Admin see unverified companies.
+ * (2026-11-17: an employer creates and runs one company at a time); NTN required and unique
+ * among non-rejected companies; the nearest branch to the head office is suggested;
+ * claim-based verifier queue with automatic conflict-of-interest checks; SLA = 2 working
+ * days, paused while waiting for the employer; rejected companies may correct and submit
+ * again; legal details lock once verified; Branch Admin suspends/reinstates; only verifiers
+ * and Super Admin see unverified companies. Company documents were removed entirely
+ * (2026-12-09): no document is required, uploaded or reviewed for a company any more.
  */
 
 // ─── Statuses ──────────────────────────────────────────────────────────
@@ -119,34 +120,6 @@ export const LEGAL_STRUCTURE_LABELS: Record<LegalStructure, string> = {
   NGO_TRUST: 'NGO, trust or society',
 };
 
-/**
- * Default required documents per legal structure (owner decision 3).
- * NTN certificate, SECP registration and address proof are OPTIONAL
- * (2026-11-13, handwritten notes): they are no longer in any list, so
- * they never block submission or verification. They stay uploadable —
- * see `optionalDocuments` on the company view — the employer just isn't
- * forced to supply them. Seeded into `company_document_requirements`;
- * Super Admin can change them later. Migration 0048 deletes the three
- * rows from live databases; the seed is insert-only, so removing them
- * here alone would not change an existing database.
- */
-export const DEFAULT_COMPANY_DOCUMENT_REQUIREMENTS: Record<LegalStructure, readonly string[]> = {
-  SOLE_PROPRIETOR: ['AUTHORISED_PERSON_CNIC_FRONT', 'AUTHORISED_PERSON_CNIC_BACK'],
-  PARTNERSHIP: [
-    'AUTHORISED_PERSON_CNIC_FRONT',
-    'AUTHORISED_PERSON_CNIC_BACK',
-    'BUSINESS_REGISTRATION',
-  ],
-  PRIVATE_LIMITED: ['AUTHORISED_PERSON_CNIC_FRONT', 'AUTHORISED_PERSON_CNIC_BACK'],
-  PUBLIC_LIMITED: ['AUTHORISED_PERSON_CNIC_FRONT', 'AUTHORISED_PERSON_CNIC_BACK'],
-  NGO_TRUST: [
-    'AUTHORISED_PERSON_CNIC_FRONT',
-    'AUTHORISED_PERSON_CNIC_BACK',
-    'BUSINESS_REGISTRATION',
-    'AUTHORISATION_LETTER',
-  ],
-};
-
 export const COMPANY_SIZE_BANDS = ['1_10', '11_50', '51_200', '201_500', '500_PLUS'] as const;
 export type CompanySizeBand = (typeof COMPANY_SIZE_BANDS)[number];
 
@@ -160,12 +133,6 @@ export const COMPANY_SIZE_LABELS: Record<CompanySizeBand, string> = {
 
 export const COMPANY_LOCATION_KINDS = ['HQ', 'SITE'] as const;
 export type CompanyLocationKind = (typeof COMPANY_LOCATION_KINDS)[number];
-
-export const COMPANY_DOCUMENT_STATUSES = ['PENDING_UPLOAD', 'UPLOADED', 'INFECTED'] as const;
-export type CompanyDocumentStatus = (typeof COMPANY_DOCUMENT_STATUSES)[number];
-
-export const DOCUMENT_REVIEW_STATUSES = ['PENDING', 'ACCEPTED', 'REJECTED'] as const;
-export type DocumentReviewStatus = (typeof DOCUMENT_REVIEW_STATUSES)[number];
 
 export const COMPANY_MEMBER_ROLES = ['OWNER'] as const;
 export type CompanyMemberRole = (typeof COMPANY_MEMBER_ROLES)[number];
@@ -448,15 +415,6 @@ export const companyHeadOfficeSchema = z.object({
 });
 export type CompanyHeadOfficeInput = z.infer<typeof companyHeadOfficeSchema>;
 
-/**
- * Head office pin for a field-visit-onboarded company. No branchId: the
- * company already has a branch from onboarding.
- */
-export const onboardedCompanyHeadOfficeSchema = companyHeadOfficeSchema.omit({
-  branchId: true,
-});
-export type OnboardedCompanyHeadOfficeInput = z.infer<typeof onboardedCompanyHeadOfficeSchema>;
-
 /** Other workplaces (factories, shops, offices). Jobs (M8) are posted at one of these. */
 export const companySiteSchema = z.object({
   label: z.string('Name this site').trim().min(2, 'Name this site, e.g. "SITE factory"').max(80),
@@ -464,23 +422,14 @@ export const companySiteSchema = z.object({
 });
 export type CompanySiteInput = z.infer<typeof companySiteSchema>;
 
-export const companyPresignSchema = z.object({
-  typeCode: masterDataCodeSchema,
-  fileName: z.string().trim().min(1).max(200),
-  contentType: z.enum(DOCUMENT_MIME_TYPES, 'Upload a PDF, JPG or PNG file'),
-  sizeBytes: z.number().int().positive(),
-});
-
-export type CompanyPresignInput = z.infer<typeof companyPresignSchema>;
-
 // ─── Verification actions ──────────────────────────────────────────────
 
 /**
  * M18: resubmitting after INFO_REQUESTED needs a note of at least this many
- * characters OR proof something changed (a new/accepted document, an edited
- * field). The schema alone cannot see the database, so the note stays optional
- * here and the OR is enforced by the resubmit guard in
- * `apps/web/src/domains/company/profile.ts` (resubmitMyCompany).
+ * characters OR proof something changed (an edited field). The schema alone
+ * cannot see the database, so the note stays optional here and the OR is
+ * enforced by the resubmit guard in `apps/web/src/domains/company/profile.ts`
+ * (resubmitMyCompany).
  */
 export const RESUBMIT_NOTE_MIN_LENGTH = 10;
 
@@ -503,17 +452,6 @@ export const assignVerifierSchema = z.object({
   verifierId: z.uuid('Choose a verifier'),
   reason,
 });
-
-export const documentReviewSchema = z
-  .object({
-    decision: z.enum(['ACCEPTED', 'REJECTED']),
-    note: optionalText(500),
-  })
-  .refine((v) => v.decision === 'ACCEPTED' || (v.note?.length ?? 0) >= 5, {
-    message: 'Say what is wrong, so the employer can fix it',
-    path: ['note'],
-  });
-export type DocumentReviewInput = z.infer<typeof documentReviewSchema>;
 
 export const requestInfoSchema = z.object({
   note: note('Say what the employer needs to send or fix (at least 10 characters)'),

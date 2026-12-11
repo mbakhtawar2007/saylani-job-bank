@@ -1,18 +1,15 @@
 import 'server-only';
 import { schema, type GeoPoint } from '@jobbank/db';
 import {
-  MASTER_DATA_META,
   OPEN_VERIFICATION_STATES,
   type CompanyLocationKind,
   type CompanySizeBand,
   type CompanyStatus,
   type VerificationEvent,
-  type DocumentReviewStatus,
   type LegalStructure,
-  type MasterDataMeta,
   type VerificationState,
 } from '@jobbank/shared';
-import { and, asc, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import { getBranchContact, type BranchContact } from '@/domains/branch';
 import {
   assertActiveMasterData,
@@ -24,7 +21,7 @@ import {
 import type { RequestContext } from '@/domains/shared/audit';
 import { NotFoundError, ValidationError } from '@/domains/shared/errors';
 import type { Actor } from '@/domains/shared/scope';
-import { db, type DbExecutor, type Transaction } from '@/lib/db';
+import { type DbExecutor, type Transaction } from '@/lib/db';
 import { companyEditability, slaStatus, type CompanyEditability, type SlaStatus } from './rules';
 
 export type SignedIn = RequestContext & { actor: Actor };
@@ -33,28 +30,13 @@ export const c = schema.companies;
 export const members = schema.companyMembers;
 export const contacts = schema.companyContacts;
 export const locs = schema.companyLocations;
-export const docs = schema.companyDocuments;
-export const reqs = schema.companyDocumentRequirements;
 export const ver = schema.companyVerifications;
 export const hist = schema.verificationHistory;
 
 export type CompanyRow = typeof c.$inferSelect;
 export type VerificationRow = typeof ver.$inferSelect;
-export type CompanyDocumentRow = typeof docs.$inferSelect;
 
 // ─── Views ─────────────────────────────────────────────────────────────
-
-export interface CompanyDocumentView {
-  id: string;
-  typeCode: string;
-  fileName: string;
-  contentType: string;
-  sizeBytes: number;
-  reviewStatus: DocumentReviewStatus;
-  /** The verifier's note when a document was not accepted. */
-  reviewNote: string | null;
-  uploadedAt: string | null;
-}
 
 export interface CompanyLocationView {
   id: string;
@@ -112,17 +94,6 @@ export interface CompanyView {
   contacts: CompanyContactView[];
   headOffice: CompanyLocationView | null;
   sites: CompanyLocationView[];
-  /** Current documents (newest first); replaced and unconfirmed uploads are left out. */
-  documents: CompanyDocumentView[];
-  /** Document type codes this legal structure must upload. */
-  requiredDocuments: string[];
-  /**
-   * Active company document types that are NOT required for this legal
-   * structure (2026-11-13: NTN certificate, SECP registration, address
-   * proof). The wizard shows them as "Optional" — uploadable, but never
-   * blocking submission or verification.
-   */
-  optionalDocuments: string[];
   /** What still blocks (re)submission, in plain words (empty = ready). */
   missing: string[];
   /** Latest verification round (open or decided). */
@@ -150,11 +121,11 @@ export async function loadCompany(
 }
 
 /**
- * M18 "proof something changed": anything the employer edited or uploaded after
+ * M18 "proof something changed": anything the employer edited after
  * the verifier's info request. `updated_at` is kept honest by a DB trigger
- * (migration 0012) on companies, company_locations and company_documents, so
- * an edit bumps it; contacts carry only createdAt and are deleted +
- * re-inserted on every save, so a fresh row proves a change.
+ * (migration 0012) on companies and company_locations, so an edit bumps
+ * it; contacts carry only createdAt and are deleted + re-inserted on every
+ * save, so a fresh row proves a change.
  */
 export async function changedSinceInfoRequest(
   executor: DbExecutor,
@@ -162,7 +133,7 @@ export async function changedSinceInfoRequest(
   infoRequestedAt: Date | null,
 ): Promise<boolean> {
   if (!infoRequestedAt) return false;
-  const [company, location, document, contact] = await Promise.all([
+  const [company, location, contact] = await Promise.all([
     executor
       .select({ id: c.id })
       .from(c)
@@ -174,25 +145,12 @@ export async function changedSinceInfoRequest(
       .where(and(eq(locs.companyId, companyId), gt(locs.updatedAt, infoRequestedAt)))
       .limit(1),
     executor
-      .select({ id: docs.id })
-      .from(docs)
-      .where(
-        and(
-          eq(docs.companyId, companyId),
-          or(
-            gt(docs.uploadedAt, infoRequestedAt),
-            and(eq(docs.reviewStatus, 'ACCEPTED'), gt(docs.reviewedAt, infoRequestedAt)),
-          ),
-        ),
-      )
-      .limit(1),
-    executor
       .select({ id: contacts.id })
       .from(contacts)
       .where(and(eq(contacts.companyId, companyId), gt(contacts.createdAt, infoRequestedAt)))
       .limit(1),
   ]);
-  return company.length > 0 || location.length > 0 || document.length > 0 || contact.length > 0;
+  return company.length > 0 || location.length > 0 || contact.length > 0;
 }
 
 export async function findCompanyForUser(
@@ -223,75 +181,6 @@ export async function requireOwnCompany(
   const row = await findCompanyForUser(executor, actor.userId, options);
   if (!row) throw new NotFoundError('Company profile');
   return row;
-}
-
-export interface CompanyDocumentType {
-  code: string;
-  label: string;
-  isActive: boolean;
-  meta: MasterDataMeta<'DOCUMENT_TYPE'>;
-}
-
-/** DOCUMENT_TYPE items with meta.appliesTo = COMPANY. */
-export async function companyDocumentTypes(
-  executor: DbExecutor = db,
-): Promise<CompanyDocumentType[]> {
-  const rows = await executor
-    .select({
-      code: schema.masterData.code,
-      label: schema.masterData.label,
-      isActive: schema.masterData.isActive,
-      meta: schema.masterData.meta,
-    })
-    .from(schema.masterData)
-    .where(eq(schema.masterData.type, 'DOCUMENT_TYPE'))
-    .orderBy(asc(schema.masterData.sortOrder), asc(schema.masterData.label));
-  return rows.flatMap((row) => {
-    const meta = MASTER_DATA_META.DOCUMENT_TYPE.safeParse(row.meta);
-    return meta.success && meta.data.appliesTo === 'COMPANY'
-      ? [{ code: row.code, label: row.label, isActive: row.isActive, meta: meta.data }]
-      : [];
-  });
-}
-
-/** Required (and still active) company document types for a legal structure. */
-export async function requiredDocumentTypes(
-  executor: DbExecutor,
-  structure: LegalStructure,
-): Promise<CompanyDocumentType[]> {
-  const [types, rows] = await Promise.all([
-    companyDocumentTypes(executor),
-    executor
-      .select({ code: reqs.documentTypeCode })
-      .from(reqs)
-      .where(eq(reqs.legalStructure, structure)),
-  ]);
-  const required = new Set(rows.map((r) => r.code));
-  return types.filter((t) => t.isActive && required.has(t.code));
-}
-
-export async function currentDocuments(
-  executor: DbExecutor,
-  companyId: string,
-): Promise<CompanyDocumentRow[]> {
-  return executor
-    .select()
-    .from(docs)
-    .where(and(eq(docs.companyId, companyId), isNull(docs.replacedAt), eq(docs.status, 'UPLOADED')))
-    .orderBy(desc(docs.uploadedAt));
-}
-
-export function toDocumentView(row: CompanyDocumentRow): CompanyDocumentView {
-  return {
-    id: row.id,
-    typeCode: row.typeCode,
-    fileName: row.fileName,
-    contentType: row.contentType,
-    sizeBytes: row.sizeBytes,
-    reviewStatus: row.reviewStatus,
-    reviewNote: row.reviewNote,
-    uploadedAt: row.uploadedAt?.toISOString() ?? null,
-  };
 }
 
 const toLocationView = (row: typeof locs.$inferSelect): CompanyLocationView => ({
@@ -352,68 +241,22 @@ export function toVerificationSummary(row: VerificationRow, now = new Date()): V
 // ─── Readiness ─────────────────────────────────────────────────────────
 
 /**
- * What still blocks submission: a main contact, the head office + branch, and every required
- * document for the legal structure (a document the verifier rejected must be replaced).
+ * What still blocks submission: a main contact and the branch. Company
+ * documents were removed entirely (2026-12-09): they no longer block
+ * submission or verification, and the head office is no longer required
+ * either — the verifier's visit-note address is the head office address
+ * for field-visit companies, and employers still enter their head office
+ * in their own submit flow.
  */
-/**
- * Inputs submissionMissing needs, already fetched by the caller (buildCompanyView
- * loads every one of these rows anyway). Pass them in to avoid re-querying; when
- * omitted, submissionMissing fetches them itself.
- */
-export interface SubmissionMissingPreload {
-  contactRows: { isPrimary: boolean }[];
-  hq: { id: string } | undefined;
-  required: CompanyDocumentType[];
-  current: CompanyDocumentRow[];
-}
-
-export async function submissionMissing(
-  executor: DbExecutor,
-  row: CompanyRow,
-  preloaded?: SubmissionMissingPreload,
-): Promise<string[]> {
-  const [contactRows, hq, required, current] = preloaded
-    ? [preloaded.contactRows, preloaded.hq, preloaded.required, preloaded.current]
-    : await Promise.all([
-        executor
-          .select({ isPrimary: contacts.isPrimary })
-          .from(contacts)
-          .where(eq(contacts.companyId, row.id)),
-        executor
-          .select({ id: locs.id })
-          .from(locs)
-          .where(and(eq(locs.companyId, row.id), eq(locs.kind, 'HQ')))
-          .then((rows) => rows[0]),
-        requiredDocumentTypes(executor, row.legalStructure),
-        currentDocuments(executor, row.id),
-      ]);
+export async function submissionMissing(executor: DbExecutor, row: CompanyRow): Promise<string[]> {
+  const contactRows = await executor
+    .select({ isPrimary: contacts.isPrimary })
+    .from(contacts)
+    .where(eq(contacts.companyId, row.id));
   const missing: string[] = [];
   if (!contactRows.some((r) => r.isPrimary)) missing.push('a main contact person');
-  if (!hq || !row.branchId) missing.push('the head office location and branch');
-  for (const type of required) {
-    const present = current.filter((d) => d.typeCode === type.code);
-    if (present.length === 0) missing.push(type.label);
-    else if (present.every((d) => d.reviewStatus === 'REJECTED')) {
-      missing.push(`a new ${type.label} (the last one was not accepted)`);
-    }
-  }
+  if (!row.branchId) missing.push('a branch');
   return missing;
-}
-
-/** Required documents without an accepted current upload (labels), for the VERIFY guard. */
-export async function documentsNotAccepted(
-  executor: DbExecutor,
-  row: CompanyRow,
-): Promise<string[]> {
-  const [required, current] = await Promise.all([
-    requiredDocumentTypes(executor, row.legalStructure),
-    currentDocuments(executor, row.id),
-  ]);
-  return required
-    .filter(
-      (type) => !current.some((d) => d.typeCode === type.code && d.reviewStatus === 'ACCEPTED'),
-    )
-    .map((type) => type.label);
 }
 
 // ─── Full view ─────────────────────────────────────────────────────────
@@ -422,34 +265,22 @@ export async function buildCompanyView(
   executor: DbExecutor,
   row: CompanyRow,
 ): Promise<CompanyView> {
-  const [contactRows, locationRows, documents, required, allTypes, latest, branch] =
-    await Promise.all([
-      executor
-        .select()
-        .from(contacts)
-        .where(eq(contacts.companyId, row.id))
-        .orderBy(desc(contacts.isPrimary), asc(contacts.sortOrder)),
-      executor
-        .select()
-        .from(locs)
-        .where(and(eq(locs.companyId, row.id), isNull(locs.archivedAt)))
-        .orderBy(asc(locs.createdAt)),
-      currentDocuments(executor, row.id),
-      requiredDocumentTypes(executor, row.legalStructure),
-      companyDocumentTypes(executor),
-      latestVerification(executor, row.id),
-      row.branchId ? getBranchContact(row.branchId, executor) : Promise.resolve(null),
-    ]);
+  const [contactRows, locationRows, latest, branch] = await Promise.all([
+    executor
+      .select()
+      .from(contacts)
+      .where(eq(contacts.companyId, row.id))
+      .orderBy(desc(contacts.isPrimary), asc(contacts.sortOrder)),
+    executor
+      .select()
+      .from(locs)
+      .where(and(eq(locs.companyId, row.id), isNull(locs.archivedAt)))
+      .orderBy(asc(locs.createdAt)),
+    latestVerification(executor, row.id),
+    row.branchId ? getBranchContact(row.branchId, executor) : Promise.resolve(null),
+  ]);
   const hq = locationRows.find((l) => l.kind === 'HQ');
-  // submissionMissing reuses the rows already fetched above instead of
-  // re-querying contacts, the HQ location, the required types and the
-  // documents (it used to add 5 more queries, 2 of them duplicates).
-  const missing = await submissionMissing(executor, row, {
-    contactRows,
-    hq,
-    required,
-    current: documents,
-  });
+  const missing = await submissionMissing(executor, row);
   return {
     id: row.id,
     status: row.status,
@@ -474,13 +305,6 @@ export async function buildCompanyView(
     })),
     headOffice: hq ? toLocationView(hq) : null,
     sites: locationRows.filter((l) => l.kind === 'SITE').map(toLocationView),
-    documents: documents.map(toDocumentView),
-    requiredDocuments: required.map((t) => t.code),
-    // Optional = every active company document type that isn't required
-    // for this legal structure (NTN / SECP / address proof since 2026-11-13).
-    optionalDocuments: allTypes
-      .filter((t) => t.isActive && !required.some((r) => r.code === t.code))
-      .map((t) => t.code),
     missing,
     verification: latest ? toVerificationSummary(latest) : null,
     editable: companyEditability(row.status),

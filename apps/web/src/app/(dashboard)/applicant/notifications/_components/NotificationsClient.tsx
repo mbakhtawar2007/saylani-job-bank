@@ -7,11 +7,12 @@ import { Bell, Check, MailCheck, X } from 'lucide-react';
 import type { Role } from '@jobbank/shared';
 import type { PendingOffer } from '@/domains/matching';
 import type { NotificationView } from '@/domains/notifications';
-import { apiFetch, friendlyApiError } from '@/lib/api/client';
+import { ApiClientError, apiFetch, friendlyApiError } from '@/lib/api/client';
 import { formatDate } from '@/lib/format/date';
 import { notificationHref } from '@/lib/notifications/href';
-import { Badge, Button, Label, Select, StatusPill, Textarea } from '@/components/atoms';
-import { EmptyState, Modal, toast } from '@/components/molecules';
+import { Badge, Button, Select, StatusPill, Textarea } from '@/components/atoms';
+import { EmptyState, FormField, Modal, toast } from '@/components/molecules';
+import { toFieldErrors, type FieldErrors } from '@/app/(dashboard)/_components/applicants/form';
 
 interface ReasonOption {
   code: string;
@@ -66,6 +67,7 @@ export function NotificationsClient({
   const [declineReason, setDeclineReason] = useState('');
   const [declineNote, setDeclineNote] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
+  const [declineErrors, setDeclineErrors] = useState<FieldErrors>({});
   const [notificationItems, setNotificationItems] = useState(items);
   const [unreadCount, setUnreadCount] = useState(unread);
   const [filter, setFilter] = useState<'ALL' | 'UNREAD'>('ALL');
@@ -122,11 +124,20 @@ export function NotificationsClient({
       setDeclineReason('');
       setDeclineNote('');
       setModalError(null);
+      setDeclineErrors({});
       router.refresh();
     } catch (e) {
-      const message = friendlyApiError(e);
-      setModalError(message);
-      toast.error(message);
+      // A decline 422 carries per-field issues — show them under the fields
+      // instead of duplicating the banner + toast. Anything else (accept,
+      // message-only errors) keeps the banner + toast as before.
+      if (applicantResponse === 'DECLINED' && e instanceof ApiClientError && e.issues.length > 0) {
+        setDeclineErrors(toFieldErrors(e.issues));
+        setModalError(null);
+      } else {
+        const message = friendlyApiError(e);
+        setModalError(message);
+        toast.error(message);
+      }
     } finally {
       setBusyId(null);
     }
@@ -184,6 +195,7 @@ export function NotificationsClient({
                     setDeclineReason('');
                     setDeclineNote('');
                     setModalError(null);
+                    setDeclineErrors({});
                     setDeclining(offer);
                   }}
                 >
@@ -394,6 +406,7 @@ export function NotificationsClient({
           if (!open) {
             setDeclining(null);
             setModalError(null);
+            setDeclineErrors({});
           }
         }}
         title="Decline this offer?"
@@ -404,8 +417,7 @@ export function NotificationsClient({
           <p className="text-fg-muted text-sm">
             A short reason helps the employer and keeps the job open for other applicants.
           </p>
-          <div className="grid gap-1.5">
-            <Label htmlFor="decline-reason">Reason</Label>
+          <FormField label="Reason" id="decline-reason" error={declineErrors.reasonCode} required>
             <Select
               id="decline-reason"
               placeholder="Choose a reason…"
@@ -413,17 +425,24 @@ export function NotificationsClient({
               onChange={(e) => {
                 setDeclineReason(e.target.value);
                 setModalError(null);
+                setDeclineErrors({});
               }}
               options={refusalReasons.map((r) => ({ value: r.code, label: r.label }))}
             />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="decline-note">
-              Note
-              {refusalReasons.find((r) => r.code === declineReason)?.requiresNote
-                ? ' (required)'
-                : ' (optional)'}
-            </Label>
+          </FormField>
+          <FormField
+            label={
+              <>
+                Note
+                {refusalReasons.find((r) => r.code === declineReason)?.requiresNote
+                  ? ' (required)'
+                  : ' (optional)'}
+              </>
+            }
+            id="decline-note"
+            error={declineErrors.note}
+            required={refusalReasons.find((r) => r.code === declineReason)?.requiresNote ?? false}
+          >
             <Textarea
               id="decline-note"
               rows={3}
@@ -433,9 +452,10 @@ export function NotificationsClient({
               onChange={(e) => {
                 setDeclineNote(e.target.value);
                 setModalError(null);
+                setDeclineErrors({});
               }}
             />
-          </div>
+          </FormField>
           {modalError && (
             <p className="text-danger text-sm" role="alert">
               {modalError}
@@ -448,6 +468,7 @@ export function NotificationsClient({
               onClick={() => {
                 setDeclining(null);
                 setModalError(null);
+                setDeclineErrors({});
               }}
             >
               Cancel

@@ -1,6 +1,6 @@
 import 'server-only';
 import { schema } from '@jobbank/db';
-import type { DocumentReviewInput, VerificationState } from '@jobbank/shared';
+import type { VerificationState } from '@jobbank/shared';
 import { and, asc, count, desc, eq, gte, inArray, lt, max, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -39,8 +39,6 @@ import {
   buildCompanyView,
   c,
   contacts,
-  docs,
-  documentsNotAccepted,
   loadCompany,
   openVerification,
   recordTransition,
@@ -446,60 +444,6 @@ export async function releaseCompany(
   });
 }
 
-// ─── Per-document review ───────────────────────────────────────────────
-
-/** Accept or reject a single company document. */
-export async function reviewDocument(
-  ctx: SignedIn,
-  companyId: string,
-  documentId: string,
-  input: DocumentReviewInput,
-): Promise<CompanyView> {
-  assertRole(ctx.actor, 'BRANCH_ADMIN');
-  assertPermission(ctx.actor, 'company:verify');
-  await runCommand(ctx, async ({ tx, audit }) => {
-    const row = await loadCompany(tx, companyId, { forUpdate: true });
-    assertBranchAccess(ctx.actor, row.branchId, { entityType: 'company', entityId: row.id });
-    // A round must exist before a document is reviewed: DRAFT companies
-    // have none until the first review action opens one.
-    await ensureOpenVerification(tx, row);
-    // The contact-conflict check is re-run here: the review paths check it
-    // themselves.
-    await assertNoConflictOfInterest(ctx.actor, companyId);
-    if (!['DRAFT', 'SUBMITTED', 'UNDER_VERIFICATION', 'RESUBMITTED'].includes(row.status)) {
-      throw new ForbiddenError(
-        'Documents can only be reviewed while the company is awaiting verification',
-      );
-    }
-    const [doc] = await tx
-      .select()
-      .from(docs)
-      .where(and(eq(docs.id, documentId), eq(docs.companyId, companyId)));
-    if (!doc || doc.status !== 'UPLOADED') {
-      throw new NotFoundError('Uploaded document', documentId);
-    }
-    await tx
-      .update(docs)
-      .set({
-        reviewStatus: input.decision,
-        reviewNote: input.note ?? null,
-        reviewedBy: ctx.actor.userId,
-        reviewedAt: new Date(),
-      })
-      .where(eq(docs.id, doc.id));
-    audit({
-      action: 'company.review_document',
-      entityType: 'company',
-      entityId: row.id,
-      branchId: row.branchId,
-      before: { reviewStatus: doc.reviewStatus },
-      after: { reviewStatus: input.decision, reviewNote: input.note },
-      metadata: { documentId: doc.id, typeCode: doc.typeCode },
-    });
-  });
-  return getCompanyForReview(ctx.actor, companyId);
-}
-
 // ─── Request info / verify / reject ────────────────────────────────────
 
 export async function requestInfo(
@@ -517,7 +461,6 @@ export async function requestInfo(
     await assertCityAccess(ctx.actor, row.branchId, { entityType: 'company', entityId: row.id });
     const machineCtx: CompanyMachineContext = {
       submissionMissing: await submissionMissing(tx, row),
-      documentsNotAccepted: [],
     };
     const to = companyMachine.transition(row.status, 'REQUEST_INFO', machineCtx, ctx.actor.roles);
     const round = await ensureOpenVerification(tx, row);
@@ -612,16 +555,11 @@ export async function verifyCompany(
     const outstandingSubmissionItems = acceptingResubmission
       ? await submissionMissing(tx, row)
       : [];
-    const outstandingDocuments = acceptingResubmission ? await documentsNotAccepted(tx, row) : [];
     const machineCtx: CompanyMachineContext = {
       submissionMissing:
         directFieldVisitVerification || acceptingResubmission
           ? []
           : await submissionMissing(tx, row),
-      documentsNotAccepted:
-        directFieldVisitVerification || acceptingResubmission
-          ? []
-          : await documentsNotAccepted(tx, row),
     };
     const to = companyMachine.transition(row.status, 'VERIFY', machineCtx, ctx.actor.roles);
     const round = await ensureOpenVerification(tx, row);
@@ -673,11 +611,9 @@ export async function verifyCompany(
       ...(acceptingResubmission
         ? {
             metadata: {
-              acceptedWithOutstandingRequirements:
-                outstandingSubmissionItems.length > 0 || outstandingDocuments.length > 0,
+              acceptedWithOutstandingRequirements: outstandingSubmissionItems.length > 0,
               acceptedResubmission: true,
               submissionMissing: outstandingSubmissionItems,
-              documentsNotAccepted: outstandingDocuments,
             },
           }
         : {}),
@@ -692,11 +628,9 @@ export async function verifyCompany(
       ...(acceptingResubmission
         ? {
             metadata: {
-              acceptedWithOutstandingRequirements:
-                outstandingSubmissionItems.length > 0 || outstandingDocuments.length > 0,
+              acceptedWithOutstandingRequirements: outstandingSubmissionItems.length > 0,
               acceptedResubmission: true,
               submissionMissing: outstandingSubmissionItems,
-              documentsNotAccepted: outstandingDocuments,
             },
           }
         : {}),
@@ -756,7 +690,6 @@ export async function rejectCompany(
     );
     const machineCtx: CompanyMachineContext = {
       submissionMissing: await submissionMissing(tx, row),
-      documentsNotAccepted: [],
     };
     const to = companyMachine.transition(row.status, 'REJECT', machineCtx, ctx.actor.roles);
     const round = await ensureOpenVerification(tx, row);

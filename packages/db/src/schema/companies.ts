@@ -1,10 +1,8 @@
 import {
-  COMPANY_DOCUMENT_STATUSES,
   COMPANY_LOCATION_KINDS,
   COMPANY_MEMBER_ROLES,
   COMPANY_SIZE_BANDS,
   COMPANY_STATUSES,
-  DOCUMENT_REVIEW_STATUSES,
   LEGAL_STRUCTURES,
   OPEN_VERIFICATION_STATES,
   VERIFICATION_EVENTS,
@@ -215,67 +213,6 @@ export const companyLocations = pgTable(
       .where(sql`${t.kind} = 'HQ'`),
     check('company_locations_kind_valid', sql`${t.kind} in (${list(COMPANY_LOCATION_KINDS)})`),
     check('company_locations_hq_not_archived', sql`${t.kind} = 'SITE' or ${t.archivedAt} is null`),
-  ],
-);
-
-/**
- * Same upload pattern as applicant documents (presigned PUT → confirm). `status` tracks the
- * upload; `review_status` is the verifier's per-document decision. Rows are never deleted.
- */
-export const companyDocuments = pgTable(
-  'company_documents',
-  {
-    id: uuid().primaryKey().defaultRandom(),
-    companyId: uuid()
-      .notNull()
-      .references(() => companies.id, { onDelete: 'cascade' }),
-    typeCode: text().notNull(),
-    storageKey: text().notNull().unique(),
-    fileName: text().notNull(),
-    contentType: text().notNull(),
-    sizeBytes: integer().notNull(),
-    status: text({ enum: COMPANY_DOCUMENT_STATUSES }).notNull().default('PENDING_UPLOAD'),
-    scanResult: text(),
-    reviewStatus: text({ enum: DOCUMENT_REVIEW_STATUSES }).notNull().default('PENDING'),
-    reviewNote: text(),
-    reviewedBy: uuid().references(() => users.id, { onDelete: 'set null' }),
-    reviewedAt: timestamp({ withTimezone: true }),
-    uploadedAt: timestamp({ withTimezone: true }),
-    /** Superseded by a newer upload, or removed by the employer. */
-    replacedAt: timestamp({ withTimezone: true }),
-    ...timestamps,
-  },
-  (t) => [
-    index('company_documents_current_idx')
-      .on(t.companyId, t.typeCode)
-      .where(sql`${t.replacedAt} is null`),
-    check(
-      'company_documents_status_valid',
-      sql`${t.status} in (${list(COMPANY_DOCUMENT_STATUSES)})`,
-    ),
-    check(
-      'company_documents_review_status_valid',
-      sql`${t.reviewStatus} in (${list(DOCUMENT_REVIEW_STATUSES)})`,
-    ),
-    check('company_documents_size_positive', sql`${t.sizeBytes} > 0`),
-  ],
-);
-
-/** Which documents each legal structure must upload (owner decision 3; Super Admin edits). */
-export const companyDocumentRequirements = pgTable(
-  'company_document_requirements',
-  {
-    legalStructure: text({ enum: LEGAL_STRUCTURES }).notNull(),
-    /** A DOCUMENT_TYPE master-data code with meta.appliesTo = COMPANY. */
-    documentTypeCode: text().notNull(),
-    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.legalStructure, t.documentTypeCode] }),
-    check(
-      'company_document_requirements_structure_valid',
-      sql`${t.legalStructure} in (${list(LEGAL_STRUCTURES)})`,
-    ),
   ],
 );
 
