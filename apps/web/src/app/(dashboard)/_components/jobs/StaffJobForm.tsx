@@ -407,6 +407,7 @@ export function StaffJobForm({
             type="number"
             min="0"
             value={form.salaryMin}
+            placeholder="Optional"
             onChange={(event) =>
               setForm((current) => ({
                 ...current,
@@ -420,6 +421,7 @@ export function StaffJobForm({
             type="number"
             min="0"
             value={form.salaryMax}
+            placeholder="Optional"
             onChange={(event) =>
               setForm((current) => ({
                 ...current,

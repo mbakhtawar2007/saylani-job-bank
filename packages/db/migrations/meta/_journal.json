@@ -414,6 +414,13 @@
       "when": 1797425545322,
       "tag": "0058_job_location_pin_optional",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798646579574,
+      "tag": "0059_job_salary_minimum_optional",
+      "breakpoints": true
     }
   ]
 }

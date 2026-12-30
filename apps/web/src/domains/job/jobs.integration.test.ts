@@ -94,8 +94,7 @@ beforeAll(async () => {
       jobType: 'PART_TIME',
       shift: 'NIGHT',
       vacancies: 2,
-      // Minimum salary PKR 41,700 (2026-11-10) — the old 30,000/40,000
-      // range would violate the jobs_salary_min_floor check.
+      // Low salary range for the salary-filter overlap checks below.
       salaryMin: 41700,
       salaryMax: 44000,
       status: 'PAUSED',

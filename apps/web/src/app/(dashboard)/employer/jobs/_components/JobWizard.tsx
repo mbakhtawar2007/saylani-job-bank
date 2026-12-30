@@ -21,7 +21,6 @@ import {
   JOB_TYPE_LABELS,
   MEDICAL_COVERAGE_SCOPES,
   MEDICAL_COVERAGE_SCOPE_LABELS,
-  MIN_SALARY_PKR,
   SHIFT_TYPE_LABELS,
   SKILL_LEVELS,
   SKILL_LEVEL_LABELS,
@@ -641,16 +640,16 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
           <div className="grid items-start gap-4 sm:grid-cols-2">
             <FormField
               label="Min salary (PKR/month)"
-              hint="Minimum salary is PKR 41,700"
+              hint="Optional — enter any amount"
               id={fieldControlId('salaryMin')}
               error={errors.salaryMin}
             >
               <Input
                 type="number"
-                min={MIN_SALARY_PKR}
+                min={1}
                 value={salaryMin}
                 onChange={(e) => setSalaryMin(e.target.value)}
-                placeholder="e.g. 41700"
+                placeholder="Optional"
               />
             </FormField>
             <FormField
@@ -660,7 +659,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
             >
               <Input
                 type="number"
-                min={MIN_SALARY_PKR}
+                min={1}
                 value={salaryMax}
                 onChange={(e) => setSalaryMax(e.target.value)}
                 placeholder="Optional"

@@ -22,7 +22,6 @@ import {
   jobRequirementsSchema,
   MEDICAL_COVERAGE_SCOPES,
   MEDICAL_COVERAGE_SCOPE_LABELS,
-  MIN_SALARY_PKR,
   SHIFT_TYPE_LABELS,
   STANDARD_LEAVE_DAYS,
   type BonusBasis,
@@ -477,16 +476,16 @@ export function StaffPostJobForm({
             </FormField>
             <FormField
               label="Salary min (PKR/mo)"
-              hint="Minimum salary is PKR 41,700"
+              hint="Optional — enter any amount"
               id={fieldControlId('salaryMin')}
               error={errors.salaryMin}
             >
               <Input
                 type="number"
-                min={MIN_SALARY_PKR}
+                min={1}
                 value={salaryMin}
                 onChange={(e) => setSalaryMin(e.target.value)}
-                placeholder="e.g. 41700"
+                placeholder="Optional"
               />
             </FormField>
             <FormField
@@ -496,7 +495,7 @@ export function StaffPostJobForm({
             >
               <Input
                 type="number"
-                min={MIN_SALARY_PKR}
+                min={1}
                 value={salaryMax}
                 onChange={(e) => setSalaryMax(e.target.value)}
                 placeholder="Optional"

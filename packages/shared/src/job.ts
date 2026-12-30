@@ -7,9 +7,6 @@ export const JOB_STATUSES = ['DRAFT', 'OPEN', 'PAUSED', 'FILLED', 'CLOSED', 'EXP
 
 // ─── Benefits enums ─────────────────────────────────────────────────────
 
-/** Minimum monthly salary (PKR) for any posted job — user decision 2026-11-10. */
-export const MIN_SALARY_PKR = 41_700;
-
 export const MEDICAL_COVERAGE_TYPES = ['NONE', 'BASIC', 'COMPREHENSIVE'] as const;
 export type MedicalCoverageType = (typeof MEDICAL_COVERAGE_TYPES)[number];
 export const MEDICAL_COVERAGE_LABELS: Record<MedicalCoverageType, string> = {
@@ -208,9 +205,11 @@ const jobFieldSchema = {
   // would overflow the Postgres integer column. The cross-field
   // salaryMin <= salaryMax check lives on the create schema below and, for
   // PATCH, on the merged (stored + incoming) values in updateJob.
-  // Floor: no posted salary may be below the PKR 41,700 minimum (2026-11-10).
-  salaryMin: z.number().int().min(MIN_SALARY_PKR).max(10_000_000).optional(),
-  salaryMax: z.number().int().min(MIN_SALARY_PKR).max(10_000_000).optional(),
+  // Salary is optional and not fixed to any minimum amount (2026-12-30,
+  // replacing the old PKR 41,700 floor): any positive amount may be entered,
+  // or the fields may be left blank.
+  salaryMin: z.number().int().min(1).max(10_000_000).optional(),
+  salaryMax: z.number().int().min(1).max(10_000_000).optional(),
   closesAt: z.string().datetime().optional(),
   // Benefits & Perks
   fuelAllowance: z.boolean(),

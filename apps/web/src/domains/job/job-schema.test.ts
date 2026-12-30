@@ -62,11 +62,29 @@ describe('job schemas', () => {
     expect(parsed.casualLeaveDays).toBe(10);
   });
 
-  // Job posting form fields (2026-11-10).
-  it('create rejects a salary below the PKR 41,700 minimum', () => {
-    expect(createJobSchema.safeParse({ ...validCreate, salaryMin: 41_699 }).success).toBe(false);
-    expect(createJobSchema.safeParse({ ...validCreate, salaryMin: 41_700 }).success).toBe(true);
-    expect(createJobSchema.safeParse({ ...validCreate, salaryMax: 40_000 }).success).toBe(false);
+  // Salary is optional and not fixed to any minimum amount (2026-12-30,
+  // replacing the old PKR 41,700 floor): any positive amount is accepted,
+  // and the fields may be left blank.
+  it('create accepts a salary below the old PKR 41,700 minimum', () => {
+    expect(createJobSchema.safeParse({ ...validCreate, salaryMin: 30_000 }).success).toBe(true);
+    expect(
+      createJobSchema.safeParse({ ...validCreate, salaryMin: 25_000, salaryMax: 40_000 }).success,
+    ).toBe(true);
+    expect(updateJobSchema.safeParse({ salaryMin: 30_000 }).success).toBe(true);
+  });
+
+  it('create accepts a blank salary', () => {
+    const parsed = createJobSchema.parse(validCreate);
+    expect(parsed.salaryMin).toBeUndefined();
+    expect(parsed.salaryMax).toBeUndefined();
+  });
+
+  it('create still rejects an inverted or non-positive salary range', () => {
+    expect(
+      createJobSchema.safeParse({ ...validCreate, salaryMin: 40_000, salaryMax: 30_000 }).success,
+    ).toBe(false);
+    expect(createJobSchema.safeParse({ ...validCreate, salaryMin: 0 }).success).toBe(false);
+    expect(createJobSchema.safeParse({ ...validCreate, salaryMax: -1 }).success).toBe(false);
   });
 
   it('create accepts all shift types', () => {

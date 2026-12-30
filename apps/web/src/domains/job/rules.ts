@@ -182,8 +182,6 @@ const JOB_CHECK_VIOLATIONS: Record<string, { path: string; message: string }> = 
     path: 'salaryMin',
     message: 'Minimum salary must not be more than maximum salary',
   },
-  jobs_salary_min_floor: { path: 'salaryMin', message: 'Minimum salary is PKR 41,700' },
-  jobs_salary_max_floor: { path: 'salaryMax', message: 'Maximum salary is PKR 41,700' },
   jobs_shift_hours_range: {
     path: 'shiftHours',
     message: 'Shift hours must be between 1 and 24',

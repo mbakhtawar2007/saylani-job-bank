@@ -96,9 +96,6 @@ export const jobs = pgTable(
       'jobs_salary_order',
       sql`salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max`,
     ),
-    // Minimum salary PKR 41,700 (2026-11-10) — enforced in the DB as well as the schema.
-    check('jobs_salary_min_floor', sql`salary_min IS NULL OR salary_min >= 41700`),
-    check('jobs_salary_max_floor', sql`salary_max IS NULL OR salary_max >= 41700`),
     check(
       'jobs_shift_hours_range',
       sql`shift_hours IS NULL OR (shift_hours >= 1 AND shift_hours <= 24)`,

@@ -23,8 +23,6 @@ export const CHECK_CONSTRAINT_MESSAGES: Record<string, string> = {
   branch_applicant_tokens_cnic_format: 'CNIC must be 13 digits with no dashes.',
   branch_applicant_tokens_status_valid: 'Token status is not an allowed value.',
   jobs_salary_order: 'Minimum salary cannot be higher than maximum salary.',
-  jobs_salary_min_floor: 'Minimum salary must be at least Rs 41,700.',
-  jobs_salary_max_floor: 'Maximum salary must be at least Rs 41,700.',
   jobs_shift_hours_range: 'Shift hours must be between 1 and 24.',
   jobs_vacancies_positive: 'Vacancies must be greater than zero.',
   jobs_filled_lte_vacancies: 'Filled vacancies cannot be more than the number of openings.',
